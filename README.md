@@ -28,3 +28,5 @@ bun run smoke:native
 应用通过 @zicode/studio-sdk 引入共享的命令类型、国际化、输入法处理和页头插槽。sdk/index.ts 和 package.json 固定自 Studio 的 packages/studio-sdk。桌面构建映射到宿主的 frontend/src/studio-sdk.ts。
 
 更新 package.json 版本，先推送 main，再推送相同版本的 vX.Y.Z 标签。Windows CI 校验前端、Rust 与重启读写，发布 studio-mail.json。制品仅含应用源码和测试、两份样式、中文词条及本地存储模块。主项目校验标签、提交和摘要，按版本更新锁文件并生成 PR。调试数据、SDK 副本和开发宿主均不进入桌面快照。
+
+桌面仓库按锁文件在构建时恢复应用。定时任务会合并同批发布的升级，所有检查通过后自动合并 PR。标签发布要求工作树干净，包小于 8 MiB 且最多 500 个文件。详见[交付流程](https://github.com/ax2/zicode-studio-desktop/blob/main/docs/studio-apps.md)。
