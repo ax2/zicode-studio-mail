@@ -1,0 +1,106 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setLocale } from "@zicode/studio-sdk";
+import { CachedMailSearch } from "./CachedMailSearch";
+import type { Invoke } from "./index";
+
+beforeEach(() => setLocale("en"));
+afterEach(cleanup);
+const first = { id: "one", address: "first@example.test", provider: "gmail" };
+const second = { id: "two", address: "other@example.test", provider: "alibaba" };
+const filters = { sender: "Team", folder: "Archive", start: "2026-11-01", end: "2026-11-30" };
+const view = { id: "key", name: "November", filters };
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+const props = { current: first.id, accounts: [first, second], observedReadAccess: new Map(), splitPanes: true,
+  gmail: vi.fn(async () => [{ id: "Archive", name: "Archive" }]) as Invoke };
+
+it("saves only structured filters, reopens, renames, runs and deletes a local view", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [] })
+    .mockResolvedValueOnce({ views: [view], selected: view.id })
+    .mockResolvedValueOnce({ views: [view] })
+    .mockResolvedValueOnce({ views: [{ ...view, name: "Receipts" }], selected: view.id })
+    .mockResolvedValueOnce({ items: [], more: false })
+    .mockResolvedValueOnce({ views: [{ ...view, name: "Receipts" }] })
+    .mockResolvedValueOnce({ views: [] });
+  const { unmount } = render(<CachedMailSearch {...props} invoke={invoke} />);
+  await screen.findByText("Archive");
+  change("Search cached mail", "private keyword");
+  change("Search Gmail label", "Archive");
+  click("Filters and saved searches");
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("Filter by sender", "Team");
+  change("From date", filters.start);
+  change("Through date", filters.end);
+  click("Save as view");
+  expect(document.activeElement).toBe(screen.getByLabelText("View name"));
+  change("View name", view.name);
+  click("Save");
+  await screen.findByText(view.name);
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "searchViews", account: first.id,
+    action: { kind: "save", name: view.name, filters } });
+  expect(JSON.stringify(invoke.mock.calls)).not.toContain("private keyword");
+  unmount();
+  render(<CachedMailSearch {...props} invoke={invoke} />);
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  change("Saved searches", view.id);
+  click("Rename view");
+  expect(document.activeElement).toBe(screen.getByLabelText("View name"));
+  change("View name", "Receipts");
+  click("Save");
+  await screen.findByText("Receipts");
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "searchViews", account: first.id,
+    action: { kind: "rename", name: "Receipts", id: view.id } });
+  change("Search cached mail", "unrelated text");
+  click("Run saved search");
+  await screen.findByText("No matching cached messages.");
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "filteredSearch", account: first.id, filters, query: "", offset: 0 });
+  click("Filters and saved searches");
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("Saved searches", view.id);
+  click("Delete view");
+  click("Confirm deletion");
+  await waitFor(() => expect(screen.queryByText("Receipts")).toBeNull());
+  expect(invoke).toHaveBeenCalledTimes(7);
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "searchViews", account: first.id,
+    action: { kind: "delete", id: view.id } });
+  expect(screen.getByText("No matching cached messages.")).toBeTruthy();
+});
+
+it("never replays a removed account's view against another account or all mail", async () => {
+  let resolve!: (value: unknown) => void;
+  const pending = new Promise(done => { resolve = done; });
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [view] }).mockReturnValueOnce(pending);
+  const { rerender } = render(<CachedMailSearch {...props} invoke={invoke} />);
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  change("Saved searches", view.id);
+  click("Run saved search");
+  expect(invoke).toHaveBeenCalledTimes(2);
+  rerender(<CachedMailSearch {...props} current={second.id} accounts={[second]} invoke={invoke} />);
+  await act(async () => {
+    resolve({ items: [{ account: first.id, id: "old", subject: "Retired mail" }] });
+    window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: second.id }));
+  });
+  expect(screen.queryByText("Retired mail")).toBeNull();
+  expect(screen.queryByText(/Team/)).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Search" }).disabled).toBe(true);
+  expect(invoke).toHaveBeenCalledTimes(2);
+  change("Search scope", "");
+  expect(screen.queryByText("Filters and saved searches")).toBeNull();
+});
+
+it("does not widen a missing folder to the whole account and rejects reversed dates", async () => {
+  const invoke = vi.fn().mockResolvedValue({ views: [view] });
+  render(<CachedMailSearch {...props} current={second.id} invoke={invoke} />);
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  change("Saved searches", view.id);
+  click("Run saved search");
+  change("From date", filters.end);
+  change("Through date", filters.start);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save as view" }).disabled).toBe(true);
+  click("Search");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "searchViews", account: second.id, action: { kind: "list" } });
+});

@@ -1,0 +1,254 @@
+import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { t } from "@zicode/studio-sdk";
+import { MailActionIcon } from "./MailActionIcon";
+import type { Invoke } from "./index";
+import type { MessageRef } from "./MailAttachments";
+
+const LIMIT = 20;
+type Item = {
+  name: string;
+  selection: string;
+  part: number;
+  message: MessageRef;
+  description: string;
+  invoke: Invoke;
+};
+type BatchPlan = {
+  batchId: string;
+  rows: { fileName: string; conflict: boolean }[];
+};
+type Status = "pending" | "skipped" | "saved" | "failed";
+type Review = {
+  plan: BatchPlan;
+  items: Item[];
+  rows: { status: Status; error?: string; reselect?: boolean }[];
+  committed: boolean;
+  error?: string;
+};
+const QueueContext = createContext<{
+  items: Item[];
+  busy: boolean;
+  limit: number;
+  toggle(item: Item): void;
+  prepare(): Promise<void>;
+} | null>(null);
+
+export const useMailAttachmentBatch = () => useContext(QueueContext);
+
+function needsSave(review: Review, index: number) {
+  return review.rows[index].status === (review.committed ? "failed" : "pending");
+}
+
+function batchError(error: unknown): string {
+  switch (String(error).replace(/^Error:\s*/, "")) {
+    case "mail_attachment_exists":
+      return t("This filename is now taken. Choose a folder to preview a new name.");
+    case "mail_attachment_batch_changed":
+      return t("This attachment preview expired. Choose the destination again.");
+    case "mail_attachment_changed":
+    case "mail_attachment_missing":
+      return t("The inbox changed. Refresh it before continuing.");
+    case "gmail_permission_denied":
+    case "gmail_reauthorize":
+    case "mail_client_password_or_admin_policy":
+    case "mail_password_missing":
+    case "mail_credentials_disabled":
+    case "gmail_credentials_disabled":
+      return t("Connect this mail account to download attachments.");
+    default:
+      return t("Could not download the attachment.");
+  }
+}
+
+export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; children: ReactNode }) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [review, setReview] = useState<Review>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const active = useRef(true);
+  const pending = useRef<string | undefined>(undefined);
+  const lock = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      const batchId = pending.current;
+      pending.current = undefined;
+      if (batchId) void invoke({ kind: "cancel", batchId }).catch(() => {});
+    };
+  }, [invoke]);
+
+  useEffect(() => {
+    if (!review || !dialog.current || dialog.current.open) return;
+    if (typeof dialog.current.showModal === "function") dialog.current.showModal();
+    else dialog.current.setAttribute("open", "");
+  }, [review]);
+
+  async function prepare(replace?: Review) {
+    if (lock.current || pending.current !== replace?.plan.batchId) return;
+    const snapshot = replace ? replace.items.filter((_, i) => needsSave(replace, i)) : items;
+    if (!snapshot.length) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const plan = await invoke<BatchPlan | null>({
+        kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
+      });
+      if (!plan) return;
+      if (!active.current || pending.current !== replace?.plan.batchId || plan.rows.length !== snapshot.length) {
+        await invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
+        return;
+      }
+      if (replace) {
+        void invoke({ kind: "cancel", batchId: replace.plan.batchId }).catch(() => {});
+        setItems(snapshot);
+        reviewHeading.current?.focus();
+      }
+      pending.current = plan.batchId;
+      setReview({ plan, items: snapshot, rows: snapshot.map(() => ({ status: "pending" })), committed: false });
+    } catch (reason) {
+      if (active.current && replace) setReview({ ...replace, error: batchError(reason) });
+      else if (active.current) setError(batchError(reason));
+    } finally {
+      lock.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
+  function close() {
+    if (!review || lock.current) return;
+    const batchId = review.plan.batchId;
+    pending.current = undefined;
+    if (review.committed) {
+      const processed = new Set(review.items.filter((_, index) => review.rows[index].status !== "failed").map(item => item.selection));
+      setItems(previous => previous.filter(item => !processed.has(item.selection)));
+    }
+    setReview(undefined);
+    void invoke({ kind: "cancel", batchId }).catch(() => {});
+  }
+
+  function discardFailed(index: number, button: HTMLButtonElement) {
+    if (lock.current || review?.rows[index].status !== "failed") return;
+    if (document.activeElement === button) reviewHeading.current?.focus();
+    const { selection } = review.items[index];
+    setItems(previous => previous.filter(item => item.selection !== selection));
+    setReview(current => current && {
+      ...current,
+      rows: current.rows.map((row, rowIndex) => rowIndex === index ? { status: "skipped" } : row),
+    });
+  }
+
+  async function save() {
+    if (!review || lock.current) return;
+    const { items: sources, plan, committed } = review;
+    const indices = review.rows.flatMap((_, index) => needsSave(review, index) ? [index] : []);
+    if (!indices.length) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      if (!committed) {
+        await invoke({ kind: "commit", batchId: plan.batchId, indices });
+        if (!active.current || pending.current !== plan.batchId) return;
+        setReview({ ...review, committed: true, error: undefined });
+      }
+      for (const index of indices) {
+        if (!active.current || pending.current !== plan.batchId) break;
+        const item = sources[index];
+        let result: Review["rows"][number] = { status: "saved" };
+        try {
+          const receipt = await item.invoke<{ saved: boolean }>({
+            kind: "downloadAttachment", ...item.message, part: item.part, selection: item.selection,
+            batch: { batchId: plan.batchId, index },
+          });
+          if (!receipt.saved) result = { status: "failed", error: t("Could not download the attachment.") };
+        } catch (reason) {
+          const code = String(reason).replace(/^Error:\s*/, "");
+          result = { status: "failed", error: batchError(reason),
+            reselect: code === "mail_attachment_exists" || code === "mail_attachment_batch_changed" };
+        }
+        if (active.current) setReview(current => current?.plan === plan ? {
+          ...current, rows: current.rows.map((row, rowIndex) => rowIndex === index ? result : row),
+        } : current);
+      }
+    } catch (reason) {
+      if (active.current) setReview(current => current?.plan === plan
+        ? { ...current, error: batchError(reason) } : current);
+    } finally {
+      lock.current = false;
+      if (active.current) setBusy(false);
+    }
+  }
+
+  const reselect = review?.error || review?.rows.some(row => row.reselect);
+  return <QueueContext.Provider value={{
+    items, busy: busy || Boolean(review), limit: LIMIT,
+    toggle: item => {
+      if (!lock.current && !pending.current) {
+        setItems(previous => previous.some(existing => existing.selection === item.selection)
+          ? previous.filter(existing => existing.selection !== item.selection)
+          : previous.length < LIMIT ? [...previous, item] : previous);
+      }
+    },
+    prepare,
+  }}>
+    {children}
+    {error && <p role="alert">{error}</p>}
+    {review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
+      onCancel={event => { event.preventDefault(); close(); }}>
+      <h2 id={heading} ref={reviewHeading} tabIndex={-1}>{t("Preview attachment filenames")}</h2>
+      {review.error && <p role="alert">{review.error}</p>}
+      <p>{t("Attachments use the displayed filenames. Existing files are preserved.")}</p>
+      <ul>
+        {review.plan.rows.map((plan, index) => {
+          const item = review.items[index];
+          const row = review.rows[index];
+          return <li key={item.selection}>
+            <p><strong translate="no">{item.description}</strong>{" · "}
+              <span translate="no">{item.name}</span>{" → "}
+              <strong translate="no">{plan.fileName}</strong>
+              {plan.conflict && <>{" "}<span className="ui-badge">{t("Name conflict")}</span></>}
+            </p>
+            {!review.committed ? <label>
+              <input type="checkbox" checked={row.status === "skipped"} disabled={busy}
+                onChange={event => {
+                  const status = event.currentTarget.checked ? "skipped" : "pending";
+                  setReview(current => current && { ...current, rows: current.rows.map((entry, i) => i === index ? { status } : entry) });
+                }} />
+              {" "}{t("Skip attachment")}
+            </label> : <p role={row.status === "failed" ? "alert" : "status"}>
+              {row.status === "saved" ? t("Attachment saved.") : row.status === "skipped" ? t("Attachment skipped.")
+                : row.status === "failed" ? row.error : t("Saving attachment…")}
+            </p>}
+            {row.status === "failed" && <button className="ui-button ui-button--ghost" type="button" disabled={busy}
+              onClick={event => discardFailed(index, event.currentTarget)}>{t("Remove attachment from queue")}</button>}
+          </li>;
+        })}
+      </ul>
+      <div className="ui-toolbar">
+        <button className="ui-button ui-button--primary" type="button" disabled={busy ||
+          !review.rows.some((_, index) => needsSave(review, index))}
+          onClick={() => void (reselect ? prepare(review) : save())}>
+          {t(reselect ? "Choose destination again" : review.committed ? "Retry failed attachments" : "Save selected attachments")}
+        </button>
+        <button className="ui-button" type="button" disabled={busy}
+          onClick={close}>{t(review.committed ? "Done" : "Cancel")}</button>
+      </div>
+    </dialog>}
+  </QueueContext.Provider>;
+}
+
+export function MailAttachmentBatchButton({ compact = false }: { compact?: boolean }) {
+  const batch = useMailAttachmentBatch();
+  if (!batch?.items.length) return null;
+  const label = t("Review queued attachments ({count})").replace("{count}", String(batch.items.length));
+  return <button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
+    type="button" disabled={batch.busy} aria-label={label} title={label}
+    onClick={() => void batch.prepare()}>
+    {compact ? <><MailActionIcon kind="attachments" /><span>{batch.items.length}</span></> : label}
+  </button>;
+}
