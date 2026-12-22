@@ -191,6 +191,25 @@ it("reloads the same selected draft at its current revision or clears it if remo
   expect(body.value).toBe("");
 });
 
+it.each(["alibaba", "gmail"])("keeps %s demo accounts offline while allowing settings", async provider => {
+  setLocale("en");
+  const local = vi.fn(async (request: Record<string, unknown>) =>
+    request.kind === "accounts" ? [{ id: "demo", address: "demo@example.test", provider }] : []);
+  const remote = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.kind === "status") return { connected: false };
+    if (request.kind === "credentialStatus") return { enabled: false, configured: false };
+    if (request.kind === "cachedPage") return provider === "gmail"
+      ? { items: [], nextCursor: null } : { messages: [], uidValidity: 1, next: null };
+    return [];
+  });
+  render(<Mail isolated invoke={local as Invoke} gmailTransport={remote as Invoke} transport={remote as Invoke} />);
+  await waitFor(() => expect(remote).toHaveBeenCalledWith(expect.objectContaining({ kind: "cachedPage" })));
+  expect(screen.queryByRole("group", { name: "Mail connection" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.getByRole("button", { name: "Back to mail" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Manage mail accounts" })).toBeNull();
+});
+
 it("lists three local accounts and retries only the selected authorization status", async () => {
   setLocale("en");
   const accounts = [

@@ -527,9 +527,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <div className="ui-toolbar">
         <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           onClick={closeMailSettings}>{t("Back to mail")}</button>
-        <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
+        {!isolated && <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           aria-expanded={view === "accounts"} aria-controls={accountSettingsId}
-          onClick={toggleAccountManagement}>{t("Manage mail accounts")}</button>
+          onClick={toggleAccountManagement}>{t("Manage mail accounts")}</button>}
       </div>
       <div hidden={view === "accounts"}>
         {preferencesTransport && <MailSettings preferences={preferences} folderRefresh={inWorkspace ? folderRefresh : undefined} />}
@@ -577,12 +577,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         return credential?.readRejected ? "reconnect" : credential?.connection;
       }}>
     {!alibaba&&!gmail&&<p>{t("Local drafts only. No mailbox is connected.")}</p>}
-    {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
+    {!preferences.initializing&&gmail&&owner&&<GmailInbox embedded isolated={isolated} key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} address={owner.address} label={directory.current} setLabel={setLabel} invoke={gmail} onGrant={reportGmailGrant}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail" && showInbox}
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       openDefaultBrowserSettings={openDefaultBrowserSettings} grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
-    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded isolated={isolated} key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail" && showInbox}
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}

@@ -84,7 +84,7 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval}:{
+export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,isolated,readingLayout,onOpenFolder,folderRefreshInterval}:{
   autoMarkRead?: boolean;
   id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
@@ -93,6 +93,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
   embedded?: boolean;
+  isolated?: boolean;
   readingLayout?: MailReadingLayout;
   onOpenFolder?: () => void;
   folderRefreshInterval?: FolderRefreshInterval;
@@ -477,7 +478,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   });
   const olderPageFallback = useCachedInbox || (online && !canReadFromServer);
   const loadOlderFromServer = online && !olderPageFallback;
-  const authorization = <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
+  const authorization = !isolated && <fieldset disabled={busy} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       {credentialPending ? <p role="status">{t("Checking saved mail connection…")}</p> : credentialError ? <>
         <p role="alert">{credentialError}</p>
         <button className="ui-button" type="button" onClick={() => void checkCredentialStatus(generation.current)}>{t("Retry")}</button>

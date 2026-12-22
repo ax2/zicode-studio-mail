@@ -73,7 +73,7 @@ export function gmailError(e: unknown): string {
     default:return t("Mail operation failed. Check the account and try again.");
   }
 }
-export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,readingLayout,onOpenFolder,folderRefreshInterval,openDefaultBrowserSettings}:{
+export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invoke,onGrant,onGrantLost,onReply,draftBusy=false,grantLoss,autoDownloadMessageBody=true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,isolated,readingLayout,onOpenFolder,folderRefreshInterval,openDefaultBrowserSettings}:{
   autoMarkRead?: boolean;
   id:string;address:string;label:string;setLabel:(label:string)=>void;invoke:Invoke;onGrant:(access: GmailAccess, authorized?: boolean) => void;
   onGrantLost:(loss:GmailGrantLoss)=>void;onReply?:CreateMailReply;draftBusy?:boolean;grantLoss?:GmailGrantLoss;autoDownloadMessageBody?:boolean;
@@ -81,6 +81,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   collapsedBranches?: readonly string[]; onCollapsedChange?: (collapsed: readonly string[]) => void;
   onDirectoryCleared?: (generation?: number | null) => void;
   embedded?: boolean;
+  isolated?: boolean;
   readingLayout?: MailReadingLayout;
   onOpenFolder?: () => void;
   folderRefreshInterval?: FolderRefreshInterval;
@@ -620,7 +621,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       ? t("Retry Gmail sign-in") : label;
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
-  const authorization = <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
+  const authorization = !isolated && <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       {!embedded && <p translate="no">{address}</p>}
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable
