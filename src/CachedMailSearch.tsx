@@ -517,7 +517,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         </label>
         <button className={splitPanes ? "ui-button ui-button--primary" : "ui-button"} type="submit"
           disabled={!canSearch} aria-disabled={searchBlocked || undefined}>{t("Search")}</button>
-        {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query && !filtered && !page}
+        {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query && !filtered && !stars && !busy && !error && !page}
           onClick={() => { clear(); setQuery(""); setFilters(emptyFilters); queryInput.current?.focus(); }}>{t("Clear search")}</button>}
       </div>
       <div className="mail-search-filters">

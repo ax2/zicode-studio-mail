@@ -1,4 +1,5 @@
 import type { Invoke } from "../src";
+import type { SearchFilters } from "../src/MailSearchViews";
 
 export const accounts = [
   { id: "demo-a", address: "editor@example.test", provider: "alibaba" },
@@ -52,11 +53,18 @@ export function provider(gmail: boolean): Invoke {
 
 export function withSamples(local: Invoke): Invoke {
   return (async (r: Record<string, unknown>) => {
-    if (r.kind === "search") {
+    if (r.kind === "search" || r.kind === "filteredSearch") {
+      const filters = r.kind === "filteredSearch" ? r.filters as SearchFilters : undefined;
+      if (r.kind === "filteredSearch" && (!r.account || !filters)) throw Error("mail_invalid");
+      const folder = filters?.folder ?? r.label;
+      const sender = filters?.sender.trim().toLowerCase();
       const term = String(r.query ?? "").trim().toLowerCase();
       const items = accounts.filter(row => !r.account || row.id === r.account)
         .flatMap(row => messages(row.id))
-        .filter(row => !r.label || row.folder === r.label)
+        .filter(row => !folder || row.folder === folder)
+        .filter(row => !sender || row.sender.toLowerCase().includes(sender))
+        .filter(row => !filters?.start || row.date >= filters.start)
+        .filter(row => !filters?.end || row.date <= filters.end)
         .filter(row => [row.sender, row.subject, row.text].join(" ").toLowerCase().includes(term));
       return { items, more: false };
     }
