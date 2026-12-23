@@ -6,7 +6,7 @@ import { MailWorkspaceActions } from "./MailWorkspaceActions";
 import { MailPreviewActive } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
-import { useFolderRefreshPreference } from "./mailbox-refresh";
+import { MailboxRetryContext, type MailboxRetries, useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { MailReadingLayout } from "./MailInboxLayout";
@@ -62,6 +62,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const panePreferences = useMailPanePreferences(preferencesTransport);
   const readingLayout = panePreferences.value.layout;
   const folderRefresh = useFolderRefreshPreference(preferencesTransport);
+  const refreshRetries = useMemo<MailboxRetries>(() => new Map(), [invoke]);
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
   const [searchHasResult, setSearchHasResult] = useState(false);
@@ -593,6 +594,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <MailSearchSurface.Provider value={searchInInbox ? {
       active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
     } : null}>
+    <MailboxRetryContext.Provider value={refreshRetries}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
       navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
       openDrafts={inWorkspace && account ? () => {
@@ -619,6 +621,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       onConfigured={reportAlibabaCredential} readRejected={alibabaAuthorization?.readRejected} onReadRejection={reportAlibabaReadRejection}
       onReply={openReply} draftBusy={draftBlocked} {...preferences.inbox}/>}
     </MailAccountTree>
+    </MailboxRetryContext.Provider>
     </MailSearchSurface.Provider>
     </MailPreviewActive.Provider>
     </div>

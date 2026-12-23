@@ -281,14 +281,68 @@ it("does not carry a suspended folder's failure delay into a different folder", 
   expect(refresh).toHaveBeenCalledTimes(2);
 });
 
-it.each(["gmail", "alibaba"])("preserves %s retry deadlines through workspace suspension and reconnect", async provider => {
+it("keeps separate retry deadlines and failure counts on return to a folder", async () => {
+  vi.useFakeTimers();
+  const inbox = vi.fn(async () => true).mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+  const archive = vi.fn(async () => true);
+  const view = renderHook(({ scope }) => useMailboxRefresh(scope, 1, false, scope === "inbox" ? inbox : archive),
+    { initialProps: { scope: "inbox" } });
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  await advance(0);
+  expect(inbox).toHaveBeenCalledTimes(1);
+  for (const [count, delay] of [[1, 300_000], [2, 600_000]]) {
+    view.rerender({ scope: "archive" });
+    await advance(500);
+    expect(archive).toHaveBeenCalledTimes(count);
+    view.rerender({ scope: "inbox" });
+    view.result.current();
+    await advance(delay - 501);
+    expect(inbox).toHaveBeenCalledTimes(count);
+    await advance(1);
+    expect(inbox).toHaveBeenCalledTimes(count + 1);
+  }
+  await advance(60_000);
+  expect(inbox).toHaveBeenCalledTimes(4);
+  view.rerender({ scope: "archive" });
+  view.rerender({ scope: "inbox" });
+  await advance(0);
+  expect(inbox).toHaveBeenCalledTimes(5);
+});
+
+it("does not delay an identically named mailbox in a different local profile", async () => {
+  vi.useFakeTimers();
+  const navigation = document.body.appendChild(document.createElement("aside"));
+  const profile = () => (async (r: Record<string, unknown>) => r.kind === "accounts"
+    ? [{ id: "shared", provider: "gmail", address: "shared@example.test" }] : []) as Invoke;
+  const list = vi.fn(() => { throw Error("gmail_rate_limited"); });
+  const gmail = (async (r: Record<string, unknown>) => {
+    if (r.kind === "status") return { connected: true, read: true };
+    if (r.kind === "list") return list();
+    if (r.kind === "cachedPage") return { items: [], nextCursor: null };
+    return [];
+  }) as Invoke;
+  const app = () => <Mail invoke={profile()} navigationTarget={navigation} gmailTransport={gmail} />;
+  const view = render(<></>);
+  try {
+    for (const count of [1, 2]) {
+      await act(async () => { view.rerender(app()); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(list).toHaveBeenCalledTimes(count);
+    }
+  } finally {
+    view.unmount();
+    navigation.remove();
+  }
+});
+
+it.each(["gmail", "alibaba"])("preserves %s retry deadlines through account changes, workspace suspension and reconnect", async provider => {
   vi.useFakeTimers();
   setLocale("en");
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   const navigation = document.body.appendChild(document.createElement("aside"));
   const content = document.body.appendChild(document.createElement("main"));
   const local = async (r: Record<string, unknown>) => {
-    if (r.kind === "accounts") return [{ id: "fixture", provider, address: "fixture@example.test" }];
+    if (r.kind === "accounts") return ["fixture", "second"].map(id => ({ id, provider, address: id + "@example.test" }));
     if (r.kind === "readFolderRefresh") return { minutes: 1 };
     return [];
   };
@@ -297,12 +351,14 @@ it.each(["gmail", "alibaba"])("preserves %s retry deadlines through workspace su
     return provider === "gmail" ? { items: [row], nextCursor: null } : { uidValidity: 7, messages: [row], next: null };
   };
   const calls: number[] = [];
+  const other = vi.fn(() => page("Other account"));
   const remote = async (r: Record<string, unknown>) => {
     switch (r.kind) {
       case "status": return { connected: true, read: true };
       case "credentialStatus": return { enabled: true, configured: true };
       case "cachedPage": return page("Cached message");
       case "list": case "sync":
+        if (r.accountId === "second") return other();
         calls.push(Date.now());
         if (calls.length <= 2) throw Error(provider === "gmail" ? "gmail_rate_limited" : "mail_connect");
         return page("Current update");
@@ -311,6 +367,11 @@ it.each(["gmail", "alibaba"])("preserves %s retry deadlines through workspace su
   };
   const mail = setupMailApp(local as Invoke, remote as Invoke, remote as Invoke);
   const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const select = async (id: string) => {
+    const button = within(navigation).getByRole("button", { name: new RegExp("Open mailbox " + id + "@") });
+    await act(async () => { fireEvent.click(button); });
+    await advance(1_000);
+  };
   try {
     await act(async () => { mail.renderNavigation(navigation); mail.renderContent(content); });
     await advance(1_000);
@@ -318,6 +379,12 @@ it.each(["gmail", "alibaba"])("preserves %s retry deadlines through workspace su
     for (const delay of [300_000, 600_000]) {
       const count = calls.length;
       const due = calls[count - 1] + delay;
+      await select("second");
+      expect(other).toHaveBeenCalledTimes(count);
+      expect(screen.getByText("Other account")).toBeTruthy();
+      await select("fixture");
+      expect(screen.getByText("Cached message")).toBeTruthy();
+      expect(calls).toHaveLength(count);
       await act(async () => { mail.deactivate(); });
       online.mockReturnValue(false);
       fireEvent(window, new Event("offline"));
