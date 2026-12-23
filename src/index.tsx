@@ -399,7 +399,13 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         kind: "save", account, id, revision, recipient, subject, body,
       });
       if (!isCurrent()) return;
-      const draft = { ...edit, ...saved };
+      if (typeof saved?.id !== "string" || !saved.id.trim() ||
+        !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
+        (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id))) {
+        setError(t("Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying."));
+        return;
+      }
+      const draft = { ...edit, id: saved.id, revision: saved.revision };
       setEdit(draft);
       setDirty(false);
       setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
