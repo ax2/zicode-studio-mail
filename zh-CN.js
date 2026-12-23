@@ -377,6 +377,7 @@ export default {
   "Discard unsaved draft changes?": "放弃尚未保存的草稿修改？",
   "Delete this local draft?": "删除这封本地草稿？",
   "Draft changed in another window. Reload before editing.": "草稿已在其他窗口更改，请重新载入后再编辑。",
+  "Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying.": "无法确认草稿是否已保存。已保留你的编辑，请先核对已存草稿再重试。",
   "This account is already listed.": "该邮箱账号已存在。",
   "Check the address or shorten the draft.": "请检查邮箱地址或缩短草稿内容。",
   "Could not access local mail data.": "无法读写本地邮箱数据。",
