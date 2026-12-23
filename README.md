@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-使用 Bun 1.4.3 和 Node.js 22 或更高版本。原生模式还需要 Rust stable 及 Windows C++ 生成工具。
+使用 Bun 1.4.3 和 Node.js 22.13 或更高版本。原生模式还需要 Rust stable 及 Windows C++ 生成工具。
 
 ```powershell
 bun install --frozen-lockfile
@@ -24,6 +24,8 @@ bun run verify
 bun run test:native
 bun run smoke:native
 ```
+
+`bun run smoke:native` 使用临时 SQLite 数据库，先检查草稿重开和修订冲突，再通过邮件界面保存中英文草稿并核对附件提醒。测试使用本地接收端记录确认次数，覆盖返回编辑、取消、连续确认、引用历史和已附文件。正常调试模式仍禁止发送，测试不连接外部邮箱。
 
 应用通过 @zicode/studio-sdk 引入共享的命令类型、国际化、输入法处理和页头插槽。sdk/index.ts 和 package.json 固定自 Studio 的 packages/studio-sdk。桌面构建映射到宿主的 frontend/src/studio-sdk.ts。
 
