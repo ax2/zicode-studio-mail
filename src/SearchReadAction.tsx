@@ -3,15 +3,17 @@ import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";
+import type { MailSource } from "./mail-directory-state";
 import type { Invoke } from "./index";
 
 type Listener = (message: MessageRef, unread: boolean) => void;
 type Grants = ReadonlyMap<string, GmailAccess & { loss?: GmailGrantLoss }>;
-const Inbox = createContext<{ target: RefObject<Listener | null>; gmail: Grants } | null>(null);
+type SyncProps = { gmail: Grants; source: RefObject<MailSource | null> };
+const Inbox = createContext<(SyncProps & { target: RefObject<Listener | null> }) | null>(null);
 
-export function SearchReadSync({ children, gmail }: { children: ReactNode; gmail: Grants }) {
+export function SearchReadSync({ children, gmail, source }: SyncProps & { children: ReactNode }) {
   const target = useRef<Listener | null>(null);
-  return <Inbox.Provider value={{ target, gmail }}>{children}</Inbox.Provider>;
+  return <Inbox.Provider value={{ target, gmail, source }}>{children}</Inbox.Provider>;
 }
 
 // Keep already mounted inboxes in sync without reloading their current page.
@@ -58,7 +60,11 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, w
   });
   async function toggle(signal?: AbortSignal) {
     const request = available.current;
-    if (!request || writing || locked.current || !navigator.onLine) return;
+    // Receipts follow account changes within one profile, even after the
+    // search pane remounts. Another profile may reuse all the same IDs.
+    const source = sync?.source.current;
+    const isCurrent = () => !sync || (source !== null && sync.source.current === source);
+    if (!request || !isCurrent() || writing || locked.current || !navigator.onLine) return;
     if (!signal) cancelAutoRead();
     locked.current = true;
     setChecking(true);
@@ -77,18 +83,20 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, w
         if (!status.configured) throw Error("mail_password_missing");
       }
       // A permission check can outlive the selected reader, status or transport.
-      if (available.current !== request || signal?.aborted || !navigator.onLine) return;
+      if (!isCurrent() || available.current !== request || signal?.aborted || !navigator.onLine) return;
       submitted = true;
       onWriting(true);
       const receipt = await request.invoke<MailManagementReceipt | null>(gmail
         ? { kind: "modifyMessages", accountId, ids: [id], addLabels: request.unread ? [] : ["UNREAD"], removeLabels: request.unread ? ["UNREAD"] : [] }
         : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: request.unread });
+      if (!isCurrent()) return;
       if (!receipt || receipt.error || receipt.incomplete.length || receipt.unknown.length || !receipt.completed.includes(id)) {
         throw Error(receipt?.error ?? "mail_management_failed");
       }
       target?.current?.(message, !request.unread);
       onConfirmed(!request.unread);
     } catch (reason) {
+      if (!isCurrent()) return;
       if (submitted) {
         setError(t("The mail action could not be confirmed. Check the refreshed list before retrying."));
         onUncertain();
