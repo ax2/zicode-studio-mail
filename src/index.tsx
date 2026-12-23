@@ -70,7 +70,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
-  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(true),[error,setError]=useState("");
+  const [draftState, setDraftState] = useState<"clean" | "dirty" | "conflict" | "copied">("clean");
+  const conflict = draftState === "conflict";
+  const dirty = draftState === "dirty" || conflict;
+  const [busy,setBusy]=useState(true),[error,setError]=useState("");
+  const conflictId = useId();
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
@@ -139,7 +143,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if(id!==account){setPasswordOwner("");setMailActivity(null)}
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? { ...blank(), body: initialSignature(accounts.find(row => row.id === id), "newMessage") });
-    setDirty(false);setAttachmentRefresh(null);
+    setDraftState("clean");setAttachmentRefresh(null);
   }
   async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
     if (!isCurrent()) return;
@@ -157,7 +161,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setDrafts(old=>[draft,...old.filter(item=>item.id!==draft.id)]);
     const signature = draft.body === "" ? initialSignature(accounts.find(row => row.id === sender), "reply") : "";
     setEdit(signature ? { ...draft, body: signature } : draft);
-    setDirty(Boolean(signature));
+    setDraftState(signature ? "dirty" : "clean");
     setPane("drafts");
     focusReply.current=draft.id;
   }
@@ -186,7 +190,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setAccount("");
     setDrafts([]);
     setEdit(blank());
-    setDirty(false);
+    setDraftState("clean");
     setAttachmentRefresh(null);
     setDraftsUnavailable(false);
     setPasswordOwner("");
@@ -314,7 +318,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     void run(async isCurrent => {
       if (!await discard() || !isCurrent()) return;
       setEdit({ ...blank(), body: initialSignature(owner, "newMessage") });
-      setDirty(false);
+      setDraftState("clean");
       focusPane.current = "drafts";
       setPane("drafts");
     });
@@ -384,17 +388,24 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     run, discard, load, changeDirectory, invalidateConnection: invalidateManagedConnection,
     setFeedback: setAccountFeedback, setError, localMailError,
   });
-  function change(key:"recipient"|"subject"|"body",value:string){setEdit({...edit,[key]:value});setDirty(true)}
+  function change(key:"recipient"|"subject"|"body", value:string) {
+    setEdit({ ...edit, [key]: value });
+    if (!conflict) setDraftState("dirty");
+  }
   function selectDraft(draft: Draft) {
     void run(async isCurrent => {
       if (!await discard() || !isCurrent()) return;
+      if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
-      setDirty(false);
+      setDraftState("clean");
     });
   }
-  function saveDraft() {
+  function saveDraft(asCopy = false) {
+    if (!dirty || recoveringAttachments || mailBusy || asCopy !== conflict) return;
     void run(async isCurrent => {
-      const { id, revision, recipient, subject, body } = edit;
+      const { recipient, subject, body } = edit;
+      const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
+      const { id, revision } = candidate;
       const saved = await invoke<{ id: string; revision: number }>({
         kind: "save", account, id, revision, recipient, subject, body,
       });
@@ -405,10 +416,26 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         setError(t("Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying."));
         return;
       }
-      const draft = { ...edit, id: saved.id, revision: saved.revision };
+      const draft = { ...candidate, id: saved.id, revision: saved.revision };
       setEdit(draft);
-      setDirty(false);
-      setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
+      setDraftState(asCopy ? "copied" : "clean");
+      if (!asCopy) {
+        setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
+        return;
+      }
+      // The original may have been edited or deleted. Never reoffer its stale revision.
+      const rows = await invoke<Draft[]>({ kind: "drafts", account }).catch(() => null);
+      if (!isCurrent()) return;
+      if (Array.isArray(rows)) {
+        setDrafts([draft, ...rows.filter(item => item.id !== draft.id)]);
+      } else {
+        setDrafts(old => [draft, ...old.filter(item => item.id !== edit.id)]);
+        setError(t("The copy was saved. Reload drafts to see other changes."));
+      }
+    }, reason => {
+      if (!asCopy && edit.id && String(reason).replace(/^Error:\s*/, "") === "mail_conflict") {
+        setDraftState("conflict");
+      } else setError(localMailError(reason));
     });
   }
   function deleteDraft() {
@@ -418,7 +445,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       if (!isCurrent()) return;
       setDrafts(old => old.filter(item => item.id !== edit.id));
       setEdit(blank());
-      setDirty(false);
+      setDraftState("clean");
     });
   }
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
@@ -653,7 +680,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
-    <button className="ui-button" type="button" disabled={!dirty||recoveringAttachments} onClick={saveDraft}>{t("Save draft")}</button>
+    <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
+    {conflict && <>
+      <p role="alert" id={conflictId}>{t("This draft was changed or deleted elsewhere. You can save the recipient, subject and message in a new draft without attachments or reply links.")}</p>
+      <button className="ui-button" type="button" aria-describedby={conflictId} onClick={() => saveDraft(true)}>{t("Save as a new draft")}</button>
+    </>}
+    {draftState === "copied" && !error && <p role="status">{t("Saved as a new draft. The original was left unchanged.")}</p>}
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
@@ -661,7 +693,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
-    {savedDraftReady&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
+    {savedDraftReady&&!conflict&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
     {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider></MailPaneSizing>;
