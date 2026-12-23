@@ -384,6 +384,36 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setFeedback: setAccountFeedback, setError, localMailError,
   });
   function change(key:"recipient"|"subject"|"body",value:string){setEdit({...edit,[key]:value});setDirty(true)}
+  function selectDraft(draft: Draft) {
+    void run(async isCurrent => {
+      if (!await discard() || !isCurrent()) return;
+      setEdit(draft);
+      setDirty(false);
+    });
+  }
+  function saveDraft() {
+    void run(async isCurrent => {
+      const { id, revision, recipient, subject, body } = edit;
+      const saved = await invoke<{ id: string; revision: number }>({
+        kind: "save", account, id, revision, recipient, subject, body,
+      });
+      if (!isCurrent()) return;
+      const draft = { ...edit, ...saved };
+      setEdit(draft);
+      setDirty(false);
+      setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
+    });
+  }
+  function deleteDraft() {
+    void run(async isCurrent => {
+      if (!await window.confirm(t("Delete this local draft?")) || !isCurrent()) return;
+      await invoke({ kind: "delete", account, id: edit.id, revision: edit.revision });
+      if (!isCurrent()) return;
+      setDrafts(old => old.filter(item => item.id !== edit.id));
+      setEdit(blank());
+      setDirty(false);
+    });
+  }
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
     try {
       const rows = await invoke<Draft[]>({kind:"drafts",account:target.account});
@@ -607,16 +637,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       if (attachmentRefresh) await readDraftAttachments(attachmentRefresh, isCurrent);
       else if(await discard()) await load(account,isCurrent,edit.id);
     })}>{t(attachmentRefresh ? "Reload draft attachments" : "Reload drafts")}</button>
-    {drafts.map(d=><button className="ui-button" key={d.id} type="button" disabled={recoveringAttachments} aria-pressed={edit.id===d.id} onClick={()=>void run(async()=>{if(await discard()){setEdit(d);setDirty(false)}})}>{d.subject||d.recipient||t("Untitled draft")}</button>)}</div>
+    {drafts.map(d=><button className="ui-button" key={d.id} type="button" disabled={recoveringAttachments} aria-pressed={edit.id===d.id} onClick={()=>selectDraft(d)}>{d.subject||d.recipient||t("Untitled draft")}</button>)}</div>
     {attachmentRefresh&&<p role="alert">{t(attachmentRefresh.receiptError
       ? "Could not confirm the attachment change. Reload the draft attachments to continue."
       : "Attachment change saved. Reload the draft attachments to continue.")}</p>}
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
-    <button className="ui-button" type="button" disabled={!dirty||recoveringAttachments} onClick={()=>void run(async()=>{
-      const saved=await invoke<{id:string,revision:number}>({kind:"save",account,id:edit.id,revision:edit.revision,recipient:edit.recipient,subject:edit.subject,body:edit.body});const d={...edit,...saved};setEdit(d);setDirty(false);setDrafts(old=>[d,...old.filter(item=>item.id!==d.id)]);
-    })}>{t("Save draft")}</button>
+    <button className="ui-button" type="button" disabled={!dirty||recoveringAttachments} onClick={saveDraft}>{t("Save draft")}</button>
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
@@ -624,9 +652,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
-    {savedDraftReady&&<button className="ui-button" type="button" onClick={()=>{void run(async()=>{if(!await window.confirm(t("Delete this local draft?")))return;
-      await invoke({kind:"delete",account,id:edit.id,revision:edit.revision});setDrafts(old=>old.filter(item=>item.id!==edit.id));setEdit(blank());setDirty(false);
-    })}}>{t("Delete draft")}</button>}</fieldset>}
+    {savedDraftReady&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
     {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider></MailPaneSizing>;
