@@ -159,7 +159,9 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     try {
       const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part: item.id, selection: item.selection});
       if (context.current !== requestContext) return;
-      setStatus({ context: requestContext, text: t(result.saved ? "Attachment saved." : "Download canceled.") });
+      const outcome = result?.saved;
+      setStatus({ context: requestContext, text: t(outcome === true ? "Attachment saved." : outcome === false
+        ? "Download canceled." : "Could not confirm the attachment was saved. Check the destination before retrying.") });
     } catch (error) {
       if (context.current !== requestContext) return;
       const reason = String(error).replace(/^Error:\s*/, "");

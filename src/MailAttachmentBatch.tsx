@@ -41,6 +41,8 @@ function needsSave(review: Review, index: number) {
 
 function batchError(error: unknown): string {
   switch (String(error).replace(/^Error:\s*/, "")) {
+    case "mail_attachment_invalid_plan":
+      return t("Could not verify attachment filenames. Choose the destination again.");
     case "mail_attachment_exists":
       return t("This filename is now taken. Choose a folder to preview a new name.");
     case "mail_attachment_batch_changed":
@@ -104,9 +106,13 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
       const plan = await source.invoke<BatchPlan | null>({
         kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
       });
-      if (!plan) return;
-      if (!source.active || source.batchId !== replace?.plan.batchId || plan.rows.length !== snapshot.length) {
+      if (plan === null) return;
+      if (typeof plan?.batchId !== "string" || !plan.batchId.trim()) throw Error("mail_attachment_invalid_plan");
+      const obsolete = !source.active || source.batchId !== replace?.plan.batchId;
+      if (obsolete || !Array.isArray(plan.rows) || plan.rows.length !== snapshot.length ||
+          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() || typeof row.conflict !== "boolean")) {
         await source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
+        if (!obsolete) throw Error("mail_attachment_invalid_plan");
         return;
       }
       if (replace) {
@@ -170,7 +176,10 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
             kind: "downloadAttachment", ...item.message, part: item.part, selection: item.selection,
             batch: { batchId: plan.batchId, index },
           });
-          if (!receipt.saved) result = { status: "failed", error: t("Could not download the attachment.") };
+          if (receipt?.saved !== true) {
+            result = { status: "failed", error: t(receipt?.saved === false ? "Could not download the attachment."
+              : "Could not confirm the attachment was saved. Check the destination before retrying.") };
+          }
         } catch (reason) {
           const code = String(reason).replace(/^Error:\s*/, "");
           result = { status: "failed", error: batchError(reason),

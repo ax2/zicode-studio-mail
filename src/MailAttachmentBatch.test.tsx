@@ -160,6 +160,33 @@ it("queues same-named attachments across messages, cancels without writes, skips
   expect(screen.queryByRole("button", { name: "Review queued attachments (3)" })).toBeNull();
 });
 
+it("keeps unconfirmed downloads in the queue and retries only the uncertain row", async () => {
+  setLocale("en");
+  const items = ["left", "right"].map((name, id) => ({ id, name, selection: (id ? "b" : "a").repeat(64), size: 42 }));
+  const plan = { batchId: "demo", rows: items.map(item => ({ fileName: item.name, conflict: false })) };
+  const batch = vi.fn(async request => request.kind === "prepare" ? plan : null);
+  const download = vi.fn().mockResolvedValueOnce({ saved: true }).mockResolvedValueOnce({ saved: "false" })
+    .mockResolvedValueOnce({ saved: true });
+  render(<MailAttachmentBatch invoke={batch as Invoke}>
+    <MailAttachmentBatchButton/>
+    <MailAttachments message={{ accountId: "demo", uid: 3, uidValidity: 1 }} items={items} invoke={download as Invoke} />
+  </MailAttachmentBatch>);
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  click("Queue attachment left");
+  click("Queue attachment right");
+  click("Review queued attachments (2)");
+  const dialog = within(await screen.findByRole("dialog", { name: "Preview attachment filenames" }));
+  click("Save selected attachments");
+  await dialog.findByText("Could not confirm the attachment was saved. Check the destination before retrying.");
+  expect(dialog.getAllByText("Attachment saved.")).toHaveLength(1);
+  expect(download).toHaveBeenCalledTimes(2);
+  click("Retry failed attachments");
+  await waitFor(() => expect(dialog.getAllByText("Attachment saved.")).toHaveLength(2));
+  expect(download.mock.calls.map(([request]) => request.part)).toEqual([0, 1, 1]);
+  expect(download.mock.calls[2]).toEqual(download.mock.calls[1]);
+  expect(batch.mock.calls.filter(([request]) => request.kind === "commit")).toHaveLength(1);
+});
+
 it("removes an inaccessible failed attachment without losing other queued retries", async () => {
   setLocale("en");
   const stale = "a".repeat(64);
@@ -254,6 +281,37 @@ it.each(["mail_attachment_exists", "mail_attachment_batch_changed"])(
     expect(download).toHaveBeenLastCalledWith(expect.objectContaining({ selection: selections[1], batch: { batchId: "again", index: 0 } }));
   },
 );
+
+it.each([
+  { batchId: "", rows: [{ fileName: "file.txt", conflict: false }] },
+  { batchId: "invalid", rows: [] },
+  { batchId: "invalid", rows: [{ fileName: "  ", conflict: false }] },
+  { batchId: "invalid", rows: [{ fileName: "file.txt", conflict: "false" }] },
+])("keeps the queue and rejects a malformed filename preview (%j)", async plan => {
+  setLocale("en");
+  const valid = { batchId: "valid", rows: [{ fileName: "file (2).txt", conflict: true }] };
+  const prepare = vi.fn().mockResolvedValueOnce(plan).mockResolvedValueOnce(valid);
+  const batch = vi.fn(async request => request.kind === "prepare" ? prepare() : null);
+  const download = vi.fn();
+  render(<MailAttachmentBatch invoke={batch as Invoke}>
+    <MailAttachmentBatchButton/>
+    <MailAttachments invoke={download} message={{ accountId: "a", id: "mail" }}
+      items={[{ id: 1, name: "file.txt", size: 5, selection: "a".repeat(64) }]}/>
+  </MailAttachmentBatch>);
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  click("Queue attachment file.txt");
+  await act(async () => { click("Review queued attachments (1)"); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("Could not verify attachment filenames. Choose the destination again.");
+  const cancellations = batch.mock.calls.filter(([request]) => request.kind === "cancel");
+  expect(cancellations).toEqual(plan.batchId ? [[{ kind: "cancel", batchId: plan.batchId }]] : []);
+  click("Review queued attachments (1)");
+  await screen.findByText("file (2).txt");
+  expect(screen.queryByRole("alert")).toBeNull();
+  click("Cancel");
+  expect(batch).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "commit" }));
+  expect(download).not.toHaveBeenCalled();
+});
 
 it("excludes skipped items when approval expires before the first download", async () => {
   setLocale("en");
