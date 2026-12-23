@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MailAttachmentBatch, MailAttachmentBatchButton } from "./MailAttachmentBatch";
@@ -7,6 +7,89 @@ import type { Invoke } from "./index";
 import { setLocale } from "@zicode/studio-sdk";
 
 afterEach(cleanup);
+
+it.each(["prepare", "review", "commit", "download"])(
+  "retires the previous batch source during %s without remounting the editor", async phase => {
+    setLocale("en");
+    const items = ["left.txt", "right.txt"].map((name, id) => ({
+      id, name, size: 4, selection: (id ? "b" : "a").repeat(64),
+    }));
+    const plan = { batchId: "shared", rows: items.map(item => ({ fileName: item.name, conflict: false })) };
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const original = vi.fn(async request => request.kind === phase ? pending : request.kind === "prepare" ? plan : null);
+    const originalFile = vi.fn(async () => phase === "download" ? pending : { saved: true });
+    const replacement = vi.fn(async request => request.kind === "prepare" ? { ...plan, rows: plan.rows.slice(0, 1) } : null);
+    const replacementFile = vi.fn(async () => ({ saved: true }));
+    const app = (batch: Invoke, download: Invoke) => <MailAttachmentBatch invoke={batch}>
+      <input aria-label="Draft"/>
+      <MailAttachmentBatchButton/>
+      <MailAttachments message={{ accountId: "a", id: "same" }} items={items} invoke={download}/>
+    </MailAttachmentBatch>;
+    const view = render(app(original as Invoke, originalFile as Invoke));
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "Keep my edit" } });
+    click("Queue attachment left.txt");
+    click("Queue attachment right.txt");
+    click("Review queued attachments (2)");
+    if (phase !== "prepare") {
+      await screen.findByRole("dialog");
+      if (phase !== "review") click("Save selected attachments");
+      if (phase === "download") await waitFor(() => expect(originalFile).toHaveBeenCalledOnce());
+    }
+    view.rerender(app(replacement as Invoke, replacementFile as Invoke));
+    expect(screen.getByLabelText("Draft")).toHaveProperty("value", "Keep my edit");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Review queued/ })).toBeNull();
+    expect(replacement).not.toHaveBeenCalled();
+    click("Queue attachment left.txt");
+    click("Review queued attachments (1)");
+    const dialog = within(await screen.findByRole("dialog"));
+    await act(async () => finish(phase === "prepare" ? plan : { saved: true }));
+    expect(original).toHaveBeenLastCalledWith({ kind: "cancel", batchId: plan.batchId });
+    expect(original.mock.calls.filter(([request]) => request.kind === "cancel")).toHaveLength(1);
+    expect(originalFile).toHaveBeenCalledTimes(phase === "download" ? 1 : 0);
+    expect(dialog.getAllByRole("listitem")).toHaveLength(1);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(replacement).toHaveBeenCalledOnce();
+    click("Save selected attachments");
+    await dialog.findByText("Attachment saved.");
+    expect(replacementFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ part: 0 }));
+    click("Done");
+  },
+);
+
+it("ignores an old picker error while a new picker is pending after returning to the same source", async () => {
+  setLocale("en");
+  let fail!: (reason: Error) => void, finish!: () => void;
+  const first = new Promise((_resolve, reject) => { fail = reject; });
+  const second = new Promise<null>(resolve => { finish = () => resolve(null); });
+  const batch = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second);
+  const download = vi.fn();
+  const app = (invoke: Invoke) => <MailAttachmentBatch invoke={invoke}>
+    <MailAttachmentBatchButton/>
+    <MailAttachments invoke={download} message={{ accountId: "a", id: "same" }}
+      items={[{ id: 1, name: "sample", size: 4, selection: "c".repeat(64) }]}/>
+  </MailAttachmentBatch>;
+  const view = render(app(batch));
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Queue attachment sample" }));
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Review queued attachments (1)" });
+    fireEvent.click(button);
+    return button;
+  };
+  open();
+  view.rerender(app(vi.fn()));
+  view.rerender(app(batch));
+  const current = open();
+  await act(async () => fail(Error("mail_storage")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(current.disabled).toBe(true);
+  await act(async () => finish());
+  expect(current.disabled).toBe(false);
+  expect(batch).toHaveBeenCalledTimes(2);
+  expect(download).not.toHaveBeenCalled();
+});
 
 it("queues same-named attachments across messages, cancels without writes, skips and only retries the failed row", async () => {
   setLocale("en");
