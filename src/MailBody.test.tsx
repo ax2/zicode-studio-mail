@@ -279,6 +279,108 @@ it("does not spend the external image budget on sender markup discarded by the r
   expect(screen.queryByText("Ignored sender image")).toBeNull();
 });
 
+it.each(["depth", "unreadable", "full", "last slot"])(
+  "only asks for external images that fit in the rendered body (%s)", async mode => {
+    const first = "https://images.invalid/first";
+    const second = "https://images.invalid/second";
+    const local = `<img src="${gif}" alt="Local">`;
+    const external = `<img src="${first}" alt="First"><img src="${second}" alt="Second">`;
+    const html = mode === "depth" ? external + "<div>".repeat(72) + "deep" + "</div>".repeat(72)
+      : mode === "unreadable" ? `<img src="${first}">`
+      : local.repeat(mode === "full" ? 8 : 7) + external;
+    const invoke = vi.fn(async () => [{ url: first, src: gif }, { url: second, src: gif }]);
+    const view = (allowed?: boolean) => <MailImageContext.Provider value={{
+      accounts: [{ id: "one", remoteImages: allowed }], invoke: invoke as Invoke, choose: vi.fn(),
+    }}>
+      <MailBody account="one" text="Fallback" html={html}/>
+    </MailImageContext.Provider>;
+    const reader = render(view(true));
+    if (mode === "last slot") {
+      await screen.findByRole("img", { name: "First" });
+      expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "fetchRemoteImages", account: "one", urls: [first] });
+      expect(screen.getAllByRole("img")).toHaveLength(8);
+      expect(screen.queryByRole("img", { name: "Second" })).toBeNull();
+      return;
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    if (mode === "full") expect(screen.getAllByRole("img")).toHaveLength(8);
+    else expect(screen.getByText("Fallback").tagName).toBe("PRE");
+    reader.rerender(view());
+    expect(screen.queryByRole("button", { name: t("Only this message") })).toBeNull();
+    window.dispatchEvent(new Event("online"));
+    expect(invoke).not.toHaveBeenCalled();
+  },
+);
+
+it("deduplicates requests while counting every occurrence toward the image limit", async () => {
+  const url = "https://images.invalid/repeated";
+  const html = `<img src="${url}" alt="Logo">`.repeat(8) + '<img src="https://images.invalid/extra" alt="Extra">';
+  const invoke = vi.fn(async () => [{ url, src: gif }]);
+  render(<MailImageContext.Provider value={{ accounts: [{ id: "one", remoteImages: true }], invoke: invoke as Invoke }}>
+    <MailBody account="one" text="Fallback" html={html}/>
+  </MailImageContext.Provider>);
+  expect(await screen.findAllByRole("img", { name: "Logo" })).toHaveLength(8);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "fetchRemoteImages", account: "one", urls: [url] });
+});
+
+it("does not reuse one-message permission when a profile has the same account ID and message", async () => {
+  const url = "https://images.invalid/one";
+  const original = vi.fn(async () => [{ url, src: gif }]);
+  const replacement = vi.fn(async () => []);
+  const choose = vi.fn();
+  const view = (invoke: Invoke) => <MailImageContext.Provider value={{ accounts: [{ id: "one" }], invoke, choose }}>
+    <MailBody account="one" text="Fallback" html={`<img src="${url}" alt="Chart">`}/>
+  </MailImageContext.Provider>;
+  const reader = render(view(original as Invoke));
+  const allow = () => fireEvent.click(screen.getByRole("button", { name: t("Only this message") }));
+  await act(async () => { allow(); });
+  expect(screen.getByRole("img", { name: "Chart" })).toBeTruthy();
+  reader.rerender(view(replacement as Invoke));
+  window.dispatchEvent(new Event("online"));
+  expect(replacement).not.toHaveBeenCalled();
+  expect(screen.queryByRole("img")).toBeNull();
+  await act(async () => { allow(); });
+  expect(replacement).toHaveBeenCalledExactlyOnceWith({ kind: "fetchRemoteImagesOnce", account: "one", urls: [url] });
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(choose).not.toHaveBeenCalled();
+});
+
+it("keeps pending image preferences and old failures out of another profile", async () => {
+  let finish!: (saved: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { finish = resolve; });
+  const view = (invoke: Invoke, choose: () => Promise<boolean>) => <MailImageContext.Provider value={{
+    accounts: [{ id: "one" }], invoke, choose,
+  }}>
+    <MailBody account="one" text="Message" html='<img alt="Logo" src="https://images.invalid/logo">'/>
+  </MailImageContext.Provider>;
+  const reader = render(view(vi.fn() as Invoke, () => pending));
+  const remember = () => screen.getByRole<HTMLButtonElement>("button", { name: t("Block for this account") });
+  fireEvent.click(remember());
+  expect(remember().disabled).toBe(true);
+  const choose = vi.fn(async () => true);
+  reader.rerender(view(vi.fn() as Invoke, choose));
+  expect(remember().disabled).toBe(false);
+  await act(async () => finish(false));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => { fireEvent.click(remember()); });
+  expect(choose).toHaveBeenCalledWith("one", false);
+});
+
+it("keeps a one-message choice across equivalent inline image lists", async () => {
+  const url = "https://images.invalid/same";
+  const invoke = vi.fn(async () => [{ url, src: gif }]);
+  const view = () => <MailImageContext.Provider value={{ accounts: [{ id: "one" }], invoke: invoke as Invoke, choose: vi.fn() }}>
+    <MailBody account="one" text="Message" inlineImages={[]} html={`<img alt="Logo" src="${url}">`}/>
+  </MailImageContext.Provider>;
+  const reader = render(view());
+  fireEvent.click(screen.getByRole("button", { name: t("Only this message") }));
+  await screen.findByRole("img", { name: "Logo" });
+  reader.rerender(view());
+  expect(screen.getByRole("img", { name: "Logo" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: t("Only this message") })).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
 it("prefetches the one current neighbor once and retires the prior selection", async () => {
   vi.useFakeTimers();
   const latest = vi.fn(async (_current: () => boolean) => {});

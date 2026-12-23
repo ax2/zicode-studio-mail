@@ -6,7 +6,7 @@ import { mailLinkUrl, mailTextLinks } from "./mail-link-url";
 
 const formatting = new Set("p div span br hr b strong i em u s small sub sup h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code table thead tbody tfoot tr th td".split(" "));
 const skip = new Set("script style template head title noscript iframe object embed form input button select textarea audio video source link meta base".split(" "));
-const remoteImageExclusions = [...skip, "svg", "math"].join(",");
+const maxBodyImages = 8;
 
 type RenderLink = (url: URL, label: string, content: ReactNode, key: number) => ReactNode;
 
@@ -22,9 +22,11 @@ function linkText(text: string, link?: RenderLink): ReactNode {
   return start ? [...parts, text.slice(start)] : text;
 }
 
-function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined, link?: RenderLink): ReactNode {
+function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], remote: Map<string, string> | undefined,
+  link?: RenderLink, candidates?: Set<string>): ReactNode {
   const local = new Map(inline.map(image => [image.cid.toLowerCase(), image.src]));
   let images = 0;
+  let reserved = 0;
   let remaining = 20000;
   let readable = false;
   function children(parent: ParentNode, depth: number, anchorText?: string[]): ReactNode[] {
@@ -48,7 +50,13 @@ function formatBody(template: HTMLTemplateElement, inline: InlineMailImage[], re
         const source = element.getAttribute("src")?.trim() ?? "";
         const cid = inlineImageId(source);
         const url = remoteImageUrl(source);
-        const src = images < 8 && allowedImageData(cid ? local.get(cid) : url ? remote?.get(url) : source);
+        // Count repeated images as separate slots, even when they share one request.
+        if (url && candidates && images + reserved < maxBodyImages &&
+          (candidates.size < maxRemoteImages || candidates.has(url))) {
+          candidates.add(url);
+          reserved++;
+        }
+        const src = images < maxBodyImages && allowedImageData(cid ? local.get(cid) : url ? remote?.get(url) : source);
         if (src) {
           images++;
           readable = true;
@@ -96,18 +104,6 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
     documentTemplate.innerHTML = html;
     return documentTemplate;
   }, [html]);
-  const remoteUrls = useMemo(() => {
-    const urls = new Set<string>();
-    for (const element of template?.content.querySelectorAll("img[src]") ?? []) {
-      if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" ||
-          element.closest(remoteImageExclusions)) continue;
-      const url = remoteImageUrl(element.getAttribute("src")?.trim() ?? "");
-      if (url) urls.add(url);
-      if (urls.size === maxRemoteImages) break;
-    }
-    return [...urls];
-  }, [template]);
-  const { sources: remote, choose, showOnce } = useRemoteMailImages(account, html, remoteUrls);
   const openLink = useContext(MailLinkContext);
   const owner = useMemo(() => ({ account, html, text, openLink }), [account, html, text, openLink]);
   const [review, setReview] = useState<{ owner: object; url: URL; label: string; trigger: HTMLButtonElement }>();
@@ -118,11 +114,19 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
       aria-label={label} onClick={event => setReview({ owner, url, label, trigger: event.currentTarget })}>
       {content}
     </button> : undefined, [openLink, owner]);
-  const formatted = useMemo(() => template ? formatBody(template, inlineImages, remote, link) : null, [template, inlineImages, remote, link]);
+  const initial = useMemo(() => {
+    const candidates = new Set<string>();
+    const content = template && formatBody(template, inlineImages, undefined, link, candidates);
+    // Rejected or unreadable HTML falls back to plain text. Never fetch its resources.
+    return { content, urls: content ? [...candidates] : [] };
+  }, [template, inlineImages, link]);
+  const { sources: remote, choose, showOnce, scope } = useRemoteMailImages(account, html, initial.urls);
+  const formatted = useMemo(() => template && remote ? formatBody(template, inlineImages, remote, link) : initial.content,
+    [template, inlineImages, remote, link, initial]);
   const plain = useMemo(() => text ? linkText(text, link) : null, [text, link]);
   if (!formatted && text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
   return <>
-    {formatted && choose && account && <MailImageChoice key={account} account={account} choose={choose} showOnce={showOnce}/>}
+    {formatted && choose && account && <MailImageChoice scope={scope} account={account} choose={choose} showOnce={showOnce}/>}
     {formatted ? <div ref={observe} className="mail-read-body" translate="no">{formatted}</div>
       : <pre ref={text?.trim() ? observe : undefined} className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
     {request && openLink && <MailLinkReview {...request} onCancel={() => setReview(undefined)}
@@ -135,20 +139,23 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
   </>;
 }
 
-function MailImageChoice({ account, choose, showOnce }: {
+function MailImageChoice({ scope, account, choose, showOnce }: {
+  scope: object;
   account: string;
   choose: (id: string, enabled: boolean) => Promise<boolean>;
   showOnce: () => void;
 }) {
-  const [status, setStatus] = useState<"ready" | "saving" | "failed">("ready");
-  const busy = status === "saving";
+  const [attempt, setAttempt] = useState<{ scope: object; saving: boolean }>();
+  const status = attempt?.scope === scope ? attempt : undefined;
+  const busy = status?.saving === true;
   async function remember(enabled: boolean) {
-    setStatus("saving");
+    const pending = { scope, saving: true };
+    setAttempt(pending);
+    let saved = false;
     try {
-      setStatus(await choose(account, enabled) ? "ready" : "failed");
-    } catch {
-      setStatus("failed");
-    }
+      saved = await choose(account, enabled);
+    } catch { /* Keep the choice available for retry. */ }
+    setAttempt(current => current !== pending ? current : saved ? undefined : { scope, saving: false });
   }
   return <fieldset className="mail-image-choice" aria-label={t("External mail images")}>
     <p>{t("Loading external images may reveal when you opened this message and your network address to the sender.")}</p>
@@ -158,6 +165,6 @@ function MailImageChoice({ account, choose, showOnce }: {
       onClick={showOnce}>{t("Only this message")}</button>
     <button type="button" className="ui-button ui-button--secondary" disabled={busy}
       onClick={() => void remember(false)}>{t("Block for this account")}</button>
-    {status === "failed" && <p role="alert">{t("Could not save image preferences. Try again.")}</p>}
+    {status && !busy && <p role="alert">{t("Could not save image preferences. Try again.")}</p>}
   </fieldset>;
 }

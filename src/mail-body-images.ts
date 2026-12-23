@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MailPreviewActive } from "./MailAttachments";
 import type { Invoke } from "./index";
 
@@ -58,18 +58,21 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   const invoke = policy?.invoke;
   const row = account ? policy?.accounts.find(item => item.id === account) : undefined;
   const undecided = Boolean(row && row.remoteImages === undefined && policy?.choose && urls.length);
-  const [single, setSingle] = useState<{ account: string; urls: string[] }>();
-  const once = undecided && active && single?.account === account && single?.urls === urls;
+  // A render may rebuild the same list. A new profile or message always needs its own decision.
+  const urlKey = JSON.stringify(urls);
+  const scope = useMemo(() => ({ urls }), [invoke, account, html, urlKey]);
+  const [single, setSingle] = useState<typeof scope>();
+  const once = undecided && active && single === scope;
   useEffect(() => {
     if (!once && single) setSingle(undefined);
   }, [once, single]);
   const allowed = row?.remoteImages === true || once;
-  const [images, setImages] = useState<{ account: string; html: string | null | undefined; sources: Map<string, string> } | null>(null);
+  const [images, setImages] = useState<{ scope: typeof scope; sources: Map<string, string> } | null>(null);
   useEffect(() => {
     // Displayed bytes belong to this request scope. Hiding a pane with an
     // account grant keeps the same effect, but revoking a grant retires it.
     setImages(null);
-    if (!allowed || !invoke || !account || !urls.length) return;
+    if (!allowed || !invoke || !account || !scope.urls.length) return;
     const sources = new Map<string, string>();
     let current = true;
     let loading = false;
@@ -81,7 +84,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
         retryAfterLoad = true;
         return;
       }
-      const missing = urls.filter(url => !sources.has(url));
+      const missing = scope.urls.filter(url => !sources.has(url));
       if (!missing.length) return;
       loading = true;
       try {
@@ -94,7 +97,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
           const image = allowedImageData(row.src);
           if (image && missing.includes(row.url)) sources.set(row.url, image);
         }
-        if (sources.size !== previousCount) setImages({ account, html, sources: new Map(sources) });
+        if (sources.size !== previousCount) setImages({ scope, sources: new Map(sources) });
       } catch {
         // Missing images keep their alternative text until the connection returns.
       } finally {
@@ -117,10 +120,11 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
       window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", retry);
     };
-  }, [account, allowed, html, invoke, once, urls]);
+  }, [account, allowed, invoke, once, scope]);
   return {
-    sources: allowed && images?.account === account && images?.html === html ? images?.sources : undefined,
+    scope,
+    sources: allowed && images?.scope === scope ? images.sources : undefined,
     choose: active && undecided && !once && account && policy?.choose ? policy.choose : undefined,
-    showOnce: () => { if (account && active && undecided) setSingle({ account, urls }); },
+    showOnce: () => { if (account && active && undecided) setSingle(scope); },
   };
 }
