@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { Invoke } from "./index";
 
 const minute = 60_000;
@@ -9,6 +9,9 @@ export type FolderRefreshInterval = (typeof folderRefreshIntervals)[number];
 const refreshKey = "studio.mail.folderRefreshMinutes";
 // The active provider can remount when the selected account changes.
 let refreshInFlight = false;
+// The inbox remounts on account changes. Keep failed folders with this mail profile.
+export type MailboxRetries = Map<string, { due: number; failures: number }>;
+export const MailboxRetryContext = createContext<MailboxRetries | null>(null);
 
 function readLegacyFolderRefresh(): FolderRefreshInterval | undefined {
   try {
@@ -79,18 +82,22 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
   const latest = useRef({ scope, interval, busy, refresh });
   latest.current = { scope, interval, busy, refresh };
   const request = useRef<() => void>(() => {});
-  // Leaving the workspace suspends the interval. Do not bypass a server backoff on return.
-  const retry = useRef<{ scope: string; due: number; failures: number } | null>(null);
+  const [localRetries] = useState<MailboxRetries>(() => new Map());
+  const retries = useContext(MailboxRetryContext) ?? localRetries;
 
   useEffect(() => {
-    if (retry.current?.scope !== scope) retry.current = null;
     if (interval === undefined) return;
+    const now = Date.now();
+    for (const [key, retry] of retries) {
+      if (key !== scope && retry.due <= now) retries.delete(key);
+    }
+    const retry = retries.get(scope);
     const minutes = interval;
     let live = true;
     let pending = true;
     let running = false;
-    let due = retry.current?.due ?? 0;
-    let failures = retry.current?.failures ?? 0;
+    let due = retry?.due ?? 0;
+    let failures = retry?.failures ?? 0;
     let timer: number | undefined;
     let availabilityRevision = 0;
     const active = () => live && latest.current.scope === scope && latest.current.interval === interval;
@@ -119,7 +126,8 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
             pending ||= minutes > 0;
             const delay = success ? minutes * minute : Math.min(maximumFailureDelay, Math.max(5, minutes) * minute * (2 ** Math.min(failures - 1, 3)));
             due = Date.now() + delay;
-            retry.current = success ? null : { scope, due, failures };
+            if (success) retries.delete(scope);
+            else retries.set(scope, { due, failures });
           } else { pending = true; }
           schedule(Math.max(0, due - Date.now()));
         }
@@ -146,7 +154,7 @@ export function useMailboxRefresh(scope: string, interval: FolderRefreshInterval
       window.removeEventListener("offline", onAvailability);
       window.removeEventListener("online", onAvailability);
     };
-  }, [scope, interval]);
+  }, [scope, interval, retries]);
 
   return () => request.current();
 }
