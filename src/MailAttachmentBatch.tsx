@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import type { Invoke } from "./index";
@@ -65,22 +65,27 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const active = useRef(true);
-  const pending = useRef<string | undefined>(undefined);
-  const lock = useRef(false);
+  const source = useMemo(() => ({
+    invoke, active: false, locked: false, batchId: undefined as string | undefined,
+  }), [invoke]);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
-    active.current = true;
+  useLayoutEffect(() => {
+    // Retire only the queue. Remounting its children would discard an open editor.
+    source.active = true;
+    setItems(previous => previous.length ? [] : previous);
+    setReview(undefined);
+    setBusy(false);
+    setError("");
     return () => {
-      active.current = false;
-      const batchId = pending.current;
-      pending.current = undefined;
-      if (batchId) void invoke({ kind: "cancel", batchId }).catch(() => {});
+      source.active = false;
+      const batchId = source.batchId;
+      source.batchId = undefined;
+      if (batchId) void source.invoke({ kind: "cancel", batchId }).catch(() => {});
     };
-  }, [invoke]);
+  }, [source]);
 
   useEffect(() => {
     if (!review || !dialog.current || dialog.current.open) return;
@@ -89,51 +94,51 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   }, [review]);
 
   async function prepare(replace?: Review) {
-    if (lock.current || pending.current !== replace?.plan.batchId) return;
+    if (!source.active || source.locked || source.batchId !== replace?.plan.batchId) return;
     const snapshot = replace ? replace.items.filter((_, i) => needsSave(replace, i)) : items;
     if (!snapshot.length) return;
-    lock.current = true;
+    source.locked = true;
     setBusy(true);
     setError("");
     try {
-      const plan = await invoke<BatchPlan | null>({
+      const plan = await source.invoke<BatchPlan | null>({
         kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
       });
       if (!plan) return;
-      if (!active.current || pending.current !== replace?.plan.batchId || plan.rows.length !== snapshot.length) {
-        await invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
+      if (!source.active || source.batchId !== replace?.plan.batchId || plan.rows.length !== snapshot.length) {
+        await source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         return;
       }
       if (replace) {
-        void invoke({ kind: "cancel", batchId: replace.plan.batchId }).catch(() => {});
+        void source.invoke({ kind: "cancel", batchId: replace.plan.batchId }).catch(() => {});
         setItems(snapshot);
         reviewHeading.current?.focus();
       }
-      pending.current = plan.batchId;
+      source.batchId = plan.batchId;
       setReview({ plan, items: snapshot, rows: snapshot.map(() => ({ status: "pending" })), committed: false });
     } catch (reason) {
-      if (active.current && replace) setReview({ ...replace, error: batchError(reason) });
-      else if (active.current) setError(batchError(reason));
+      if (source.active && replace) setReview({ ...replace, error: batchError(reason) });
+      else if (source.active) setError(batchError(reason));
     } finally {
-      lock.current = false;
-      if (active.current) setBusy(false);
+      source.locked = false;
+      if (source.active) setBusy(false);
     }
   }
 
   function close() {
-    if (!review || lock.current) return;
+    if (!source.active || !review || source.locked) return;
     const batchId = review.plan.batchId;
-    pending.current = undefined;
+    source.batchId = undefined;
     if (review.committed) {
       const processed = new Set(review.items.filter((_, index) => review.rows[index].status !== "failed").map(item => item.selection));
       setItems(previous => previous.filter(item => !processed.has(item.selection)));
     }
     setReview(undefined);
-    void invoke({ kind: "cancel", batchId }).catch(() => {});
+    void source.invoke({ kind: "cancel", batchId }).catch(() => {});
   }
 
   function discardFailed(index: number, button: HTMLButtonElement) {
-    if (lock.current || review?.rows[index].status !== "failed") return;
+    if (!source.active || source.locked || review?.rows[index].status !== "failed") return;
     if (document.activeElement === button) reviewHeading.current?.focus();
     const { selection } = review.items[index];
     setItems(previous => previous.filter(item => item.selection !== selection));
@@ -144,20 +149,20 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   }
 
   async function save() {
-    if (!review || lock.current) return;
+    if (!source.active || !review || source.locked || source.batchId !== review.plan.batchId) return;
     const { items: sources, plan, committed } = review;
     const indices = review.rows.flatMap((_, index) => needsSave(review, index) ? [index] : []);
     if (!indices.length) return;
-    lock.current = true;
+    source.locked = true;
     setBusy(true);
     try {
       if (!committed) {
-        await invoke({ kind: "commit", batchId: plan.batchId, indices });
-        if (!active.current || pending.current !== plan.batchId) return;
+        await source.invoke({ kind: "commit", batchId: plan.batchId, indices });
+        if (!source.active || source.batchId !== plan.batchId) return;
         setReview({ ...review, committed: true, error: undefined });
       }
       for (const index of indices) {
-        if (!active.current || pending.current !== plan.batchId) break;
+        if (!source.active || source.batchId !== plan.batchId) break;
         const item = sources[index];
         let result: Review["rows"][number] = { status: "saved" };
         try {
@@ -171,16 +176,16 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
           result = { status: "failed", error: batchError(reason),
             reselect: code === "mail_attachment_exists" || code === "mail_attachment_batch_changed" };
         }
-        if (active.current) setReview(current => current?.plan === plan ? {
+        if (source.active) setReview(current => current?.plan === plan ? {
           ...current, rows: current.rows.map((row, rowIndex) => rowIndex === index ? result : row),
         } : current);
       }
     } catch (reason) {
-      if (active.current) setReview(current => current?.plan === plan
+      if (source.active) setReview(current => current?.plan === plan
         ? { ...current, error: batchError(reason) } : current);
     } finally {
-      lock.current = false;
-      if (active.current) setBusy(false);
+      source.locked = false;
+      if (source.active) setBusy(false);
     }
   }
 
@@ -188,7 +193,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   return <QueueContext.Provider value={{
     items, busy: busy || Boolean(review), limit: LIMIT,
     toggle: item => {
-      if (!lock.current && !pending.current) {
+      if (source.active && !source.locked && !source.batchId) {
         setItems(previous => previous.some(existing => existing.selection === item.selection)
           ? previous.filter(existing => existing.selection !== item.selection)
           : previous.length < LIMIT ? [...previous, item] : previous);
