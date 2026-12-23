@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { CachedMailSearch } from "../src/CachedMailSearch";
@@ -6,6 +6,64 @@ import { accounts, provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
 
 afterEach(cleanup);
+
+it("excludes removed sample accounts from both scoped and all-account searches", async () => {
+  const local = withSamples(async <T,>() => accounts.filter(row => row.id !== "demo-a") as T);
+  const filters = { folder: "Archive", sender: "", start: "", end: "" };
+  await expect(local({ kind: "filteredSearch", account: "demo-a", filters })).rejects.toThrow("mail_account_not_found");
+  expect(await local({ kind: "search", account: null, query: "Archived note" })).toEqual({ items: [], more: false });
+});
+
+it("reopens, renames and removes a saved search without storing the keyword or losing mail", async () => {
+  setLocale("en");
+  const local = withSamples(memoryMail());
+  const app = <CachedMailSearch splitPanes current="demo-a" accounts={accounts} observedReadAccess={new Map()}
+    invoke={local} alibaba={provider(false)} />;
+  const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const panel = "Filters and saved searches";
+  const first = render(app);
+  await screen.findByText("Archive");
+  change("Search IMAP folder", "Archive");
+  change("Search cached mail", "Excluded keyword");
+  click(panel);
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("Filter by sender", "Lin");
+  click("Save as view");
+  change("View name", "Reports");
+  click("Save");
+  const option = await screen.findByRole<HTMLOptionElement>("option", { name: "Reports" });
+  const id = option.value;
+  const list = (account: string) => local({ kind: "searchViews", account, action: { kind: "list" } });
+  expect(await list("demo-a")).toEqual({ selected: null, views: [{ id, name: "Reports",
+    filters: { sender: "Lin", folder: "Archive", start: "", end: "" } }] });
+  expect(await list("demo-g")).toEqual({ selected: null, views: [] });
+  await expect(local({ kind: "searchViews", account: "demo-a", action: {
+    kind: "save", name: " Reports ", filters: { folder: "Archive", sender: "", start: "", end: "" },
+  } })).rejects.toThrow("mail_view_duplicate");
+  await expect(local({ kind: "searchViews", account: "demo-g", action: { kind: "delete", id } })).rejects.toThrow();
+  first.unmount();
+  render(app);
+  await screen.findByText("Archive");
+  click(panel);
+  await screen.findByText("Reports");
+  change("Saved searches", id);
+  click("Rename view");
+  change("View name", "Team reports");
+  click("Save");
+  await screen.findByText("Team reports");
+  click("Run saved search");
+  await screen.findByText("Archived note");
+  click(panel);
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("Saved searches", id);
+  click("Delete view");
+  click("Confirm deletion");
+  await waitFor(() => expect(screen.queryByLabelText("Saved searches")).toBeNull());
+  expect(await list("demo-a")).toEqual({ selected: null, views: [] });
+  click("Search");
+  await screen.findByText("Archived note");
+});
 
 it.each(accounts)("clears combined filters and searches again within $provider", async account => {
   setLocale("en");

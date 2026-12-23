@@ -1,5 +1,6 @@
 //! Local-only debug host. No credential store, network client, or Studio profile.
 mod accounts;
+mod demo_search_views;
 mod demo_stars;
 pub mod directory_preferences;
 mod drafts;
@@ -20,6 +21,10 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    SearchViews {
+        account: String,
+        action: demo_search_views::Action,
+    },
     Stars {
         account: String,
         action: demo_stars::Action,
@@ -112,6 +117,8 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
         .map_err(|_| "mail_storage")?;
     db.execute_batch(demo_stars::SCHEMA)
         .map_err(|_| "mail_storage")?;
+    db.execute_batch(demo_search_views::SCHEMA)
+        .map_err(|_| "mail_storage")?;
     db.execute_batch(directory_preferences::SCHEMA)
         .map_err(|_| "mail_storage")?;
     db.execute_batch(include_str!("draft_attachments.sql"))
@@ -127,6 +134,9 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
 fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
+        Request::SearchViews { account, action } => {
+            demo_search_views::operate(&mut db, scope, &account, action)
+        }
         Request::Stars { account, action } => demo_stars::operate(&db, scope, &account, action),
         Request::ReadPreferences => preferences::read(&mut db),
         Request::ReadFolderRefresh { legacy_minutes } => {

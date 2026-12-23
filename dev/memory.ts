@@ -1,11 +1,45 @@
 import type { Draft, Invoke } from "../src";
 import type { MailAccount } from "../src/MailAccountManagement";
+import type { SearchFilters } from "../src/MailSearchViews";
 import { accounts, type PendingStar } from "./fixtures";
+
+type View = { id: string; name: string; filters: SearchFilters };
+type ViewAction = { kind: "list" } | { kind: "save"; name: string; filters: SearchFilters }
+  | { kind: "rename"; id: string; name: string } | { kind: "delete"; id: string };
+
+function editViews(views: View[], action: ViewAction) {
+  let selected: string | null = null;
+  let index = -1;
+  if (action.kind === "rename" || action.kind === "delete") {
+    index = views.findIndex(row => row.id === action.id);
+    if (index < 0) throw Error("mail_view_missing");
+  }
+  if (action.kind === "save" || action.kind === "rename") {
+    const name = action.name.trim();
+    if (!name || name.length > 64) throw Error("mail_invalid");
+    if (views.some((row, i) => i !== index && row.name === name)) throw Error("mail_view_duplicate");
+    if (action.kind === "save") {
+      const { folder, sender, start, end } = action.filters;
+      if (!(folder || sender.trim() || start || end) || sender.trim().length > 128 || (start && end && start > end)) {
+        throw Error("mail_invalid");
+      }
+      selected = crypto.randomUUID();
+      views.push({ id: selected, name, filters: { folder, sender: sender.trim(), start, end } });
+    } else {
+      views[index].name = name;
+      selected = action.id;
+    }
+  } else if (action.kind === "delete") {
+    views.splice(index, 1);
+  } else if (action.kind !== "list") throw Error("mail_invalid");
+  return { views: structuredClone(views), selected };
+}
 
 export function memoryMail(): Invoke {
   const rows: MailAccount[] = structuredClone(accounts);
   const drafts = new Map<string, Draft[]>();
   const stars = new Map<string, PendingStar[]>();
+  const views = new Map<string, View[]>();
   const preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
   const panes = { directory: 272, layout: "columns", columns: 39, rows: 44 };
   let minutes = 0;
@@ -29,6 +63,12 @@ export function memoryMail(): Invoke {
     }
     if (!owner) throw Error("mail_account_not_found");
     switch (r.kind) {
+      case "searchViews": {
+        const saved = views.get(account) ?? [];
+        const result = editViews(saved, r.action as ViewAction);
+        views.set(account, saved);
+        return result;
+      }
       case "stars": {
         const action = r.action as { kind: "list" } | ({ kind: "stage" } & Omit<PendingStar, "revision">);
         const pending = stars.get(account) ?? [];
