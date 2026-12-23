@@ -15,6 +15,12 @@ function isPng(data: unknown) {
   return typeof data === "string" && data.startsWith("iVBORw0KGgo");
 }
 
+function PreviewImage({ png, alt }: { png: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p role="alert">{t("Could not preview this attachment. You can still save it.")}</p>;
+  return <img alt={alt} src={"data:image/png;base64," + png} onError={() => setFailed(true)} />;
+}
+
 function PdfPreview({ pages, pageCount, name }: { pages: string[]; pageCount: number; name: string }) {
   const [index, setIndex] = useState(0);
   const controls = useRef<HTMLDivElement>(null);
@@ -33,7 +39,7 @@ function PdfPreview({ pages, pageCount, name }: { pages: string[]; pageCount: nu
       <button type="button" className="ui-button" disabled={index + 1 >= pages.length} onClick={() => setIndex(index + 1)}>{t("Next page")}</button>
     </div>
     {pages.length < pageCount && <p>{t("Partial preview. Download the attachment to read all pages.")}</p>}
-    <img alt={name + " · " + (index + 1)} src={"data:image/png;base64," + pages[index]} />
+    <PreviewImage key={index} alt={name + " · " + (index + 1)} png={pages[index]} />
   </>;
 }
 
@@ -198,7 +204,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       </li>;
     })}
   </ul>
-  {visiblePreview && <section className="mail-attachment-preview" aria-label={t("Attachment preview")}
+  {visiblePreview && <section key={visiblePreview.item.id} className="mail-attachment-preview" aria-label={t("Attachment preview")}
     onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -206,11 +212,11 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       dismissPreview();
     }}>
     <strong translate="no">{visiblePreview.item.name}</strong>
-    <button key={visiblePreview.item.id} type="button" ref={closeButton} className="ui-button" onClick={dismissPreview}>{t("Close preview")}</button>
+    <button type="button" ref={closeButton} className="ui-button" onClick={dismissPreview}>{t("Close preview")}</button>
     {visiblePreview.error ? <p role="alert">{visiblePreview.error}</p>
       : visiblePreview.content?.kind === "text" ? <pre translate="no">{visiblePreview.content.text}</pre>
       : visiblePreview.content?.kind === "pdf" ? <PdfPreview {...visiblePreview.content} name={visiblePreview.item.name} />
-      : visiblePreview.content?.kind === "image" ? <img alt={visiblePreview.item.name} src={`data:image/png;base64,${visiblePreview.content.png}`} />
+      : visiblePreview.content?.kind === "image" ? <PreviewImage alt={visiblePreview.item.name} png={visiblePreview.content.png} />
       : <p role="status">{t("Loading attachment preview…")}</p>}
   </section>}
   {status?.context === context.current && <p role="status">{status.text}</p>}</section>;

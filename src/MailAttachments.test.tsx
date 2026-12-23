@@ -197,6 +197,28 @@ it.each(["escape", "close", "account", "permission", "stale", "unmount"] as cons
   expect(view.queryByLabelText("Attachment preview")).toBeNull();
 });
 
+it("reports a failed image decode, allows saving and resets on reopening", async () => {
+  setLocale("en");
+  const items = [{ id: 0, name: "chart.png", size: 8, selection: "image" }];
+  const message = { accountId: "ali", folder: "Archive", uidValidity: 8, uid: 42 };
+  const invoke = vi.fn().mockResolvedValueOnce({ kind: "image", png: "iVBORw0KGgo=" })
+    .mockResolvedValueOnce({ saved: true }).mockResolvedValueOnce({ kind: "image", png: "iVBORw0KGgoA" });
+  const view = render(<MailAttachments items={items} invoke={invoke} message={message} />);
+  const open = view.getByRole("button", { name: "Preview attachment chart.png" });
+  fireEvent.click(open);
+  fireEvent.error(await view.findByRole("img"));
+  expect(view.getByRole("alert").textContent).toContain("You can still save it");
+  expect(view.queryByRole("img")).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
+  fireEvent.click(view.getByRole("button", { name: "Download attachment chart.png" }));
+  await view.findByText("Attachment saved.");
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "downloadAttachment", ...message, part: 0, selection: "image" });
+  fireEvent.click(view.getByRole("button", { name: "Close preview" }));
+  fireEvent.click(open);
+  await view.findByRole("img");
+  expect(view.queryByRole("alert")).toBeNull();
+});
+
 it("shows only rasterized PDF pages on Windows and keeps a full download fallback", async () => {
   setLocale("en");
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -217,7 +239,12 @@ it("shows only rasterized PDF pages on Windows and keeps a full download fallbac
     expect(view.getByRole("img").getAttribute("src")).toBe("data:image/png;base64," + pages[1]);
     expect(view.getByText(/Partial preview/)).toBeTruthy();
     expect(view.container.querySelector("iframe,object,embed,a")).toBeNull();
+    fireEvent.error(view.getByRole("img"));
+    expect(view.getByRole("alert").textContent).toContain("You can still save it");
+    expect(view.queryByRole("img")).toBeNull();
     fireEvent.click(previous);
+    expect(view.queryByRole("alert")).toBeNull();
+    expect(view.getByRole("img").getAttribute("src")).toBe("data:image/png;base64," + pages[0]);
     expect(document.activeElement).toBe(next);
     expect(invoke).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(next, {key: "Escape"});
