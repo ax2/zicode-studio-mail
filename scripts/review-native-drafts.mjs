@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { JSDOM } from "jsdom";
+
+// Run against the real dev host and its temporary SQLite file. Only the provider
+// is test-controlled. The normal offline app never gets a send-capable transport.
+export async function reviewDrafts(server, call, directory, deliver) {
+  const dom = new JSDOM("<body><div id='nav'></div><div id='mail'></div></body>", { url: "http://127.0.0.1/" });
+  const restore = [];
+  for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLButtonElement", "Element",
+    "Node", "CustomEvent", "Event", "localStorage", "getComputedStyle"]) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
+    restore.push(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
+  }
+  let app;
+  try {
+    const { configure, fireEvent, screen, waitFor } = await import("@testing-library/dom");
+    configure({ asyncUtilTimeout: 8000 });
+    const { setupMailApp } = await server.ssrLoadModule("/src/index.tsx");
+    const { withSamples, provider } = await server.ssrLoadModule("/dev/fixtures.ts");
+    const { setLocale } = await server.ssrLoadModule("/sdk/dev.ts");
+    setLocale("en");
+    const local = async request => {
+      const result = await call(request);
+      if (result.error) throw Error(result.error);
+      return result.data;
+    };
+    const account = "demo-g";
+    const savedDrafts = () => local({ kind: "drafts", account });
+    const samples = provider(true);
+    const submissions = [];
+    const gmail = async request => {
+      if (request.kind === "status") return { connected: true, read: false, modify: false, send: true };
+      if (request.kind === "delivery") return deliver ? deliver(request) : null;
+      if (request.kind !== "send") return samples(request);
+      submissions.push(request);
+      const saved = (await savedDrafts()).find(row => row.id === request.draftId);
+      assert(saved, "submission requires an existing native draft");
+      assert.equal(saved.recipient, "receiver@example.test");
+      assert.deepEqual(request, { kind: "send", confirmed: true, accountId: account,
+        draftId: saved.id, revision: saved.revision });
+      return deliver ? deliver(request) : { status: "accepted" };
+    };
+    await local({ kind: "setDefaultAccount", account });
+    const attachment = await local({ kind: "save", account, recipient: "receiver@example.test",
+      subject: "With file", body: "Please see attached.", revision: 0 });
+    const db = new DatabaseSync(join(directory, "fixture.sqlite3"));
+    try {
+      db.prepare("INSERT INTO draft_attachments VALUES ('dev', ?, ?, 'fixture', 'review.txt', ?)")
+        .run(account, attachment.id, Buffer.from("test file"));
+    } finally { db.close(); }
+
+    app = setupMailApp(withSamples(local), provider(false), gmail);
+    app.renderNavigation(document.getElementById("nav"));
+    app.renderContent(document.getElementById("mail"));
+    const click = async name => {
+      const button = await screen.findByRole("button", { name });
+      await waitFor(() => assert(!button.matches(":disabled")));
+      fireEvent.click(button);
+    };
+    const input = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const cases = [
+      ["Chinese", "请查收附件。", true],
+      ["English", "Attached is the report.", true],
+      ["Re: Attachment", "OK\n> Attached is the report.", false],
+      ["With file", "Please see attached.", false],
+    ];
+    for (const [subject, body, reminder] of cases) {
+      await click("New");
+      await waitFor(() => {
+        const editor = screen.getByLabelText("Message body");
+        assert.equal(editor.value, "");
+        assert(!editor.matches(":disabled"));
+        assert.equal(screen.getByLabelText("Mail subject").value, "");
+      });
+      if (subject === "With file") await click(subject);
+      else {
+        input("Recipient", "receiver@example.test");
+        input("Mail subject", subject);
+        input("Message body", body);
+        await click("Save draft");
+      }
+      await waitFor(() => assert.equal(screen.getByLabelText("Message body").value, body));
+      const before = submissions.length;
+      await click("Review before sending");
+      if (reminder) {
+        await click("Return to editing");
+        assert.equal(document.activeElement, screen.getByLabelText("Message body"));
+        assert.equal(screen.getByLabelText("Message body").value, body);
+        assert.equal(submissions.length, before);
+        await click("Review before sending");
+      } else {
+        await screen.findByText("Confirm and send email");
+        assert(!document.querySelector(".mail-attachment-reminder"));
+        if (subject === "With file") assert(document.querySelector(".mail-send-review ul").textContent.includes("review.txt"));
+      }
+      await click("Cancel");
+      assert.equal(submissions.length, before);
+      if (!reminder) continue;
+      await click("Review before sending");
+      const confirm = await screen.findByText("Send without attachments");
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      await screen.findByText("The mail server accepted this message.");
+      assert.equal(submissions.length, before + 1);
+      assert.equal((await savedDrafts()).find(row => row.id === submissions.at(-1).draftId).body, body);
+    }
+    assert.equal(submissions.length, 2);
+    assert.notEqual(submissions[0].draftId, submissions[1].draftId);
+    assert.deepEqual((await savedDrafts()).map(row => row.subject).sort(), cases.map(([subject]) => subject).sort());
+    console.log("Verified saved Chinese and English drafts, quotes, attachment, cancel, return and single confirmation");
+  } finally {
+    app?.destroy();
+    // React may finish scheduler work on the following turn after unmount.
+    await new Promise(resolve => setImmediate(resolve));
+    dom.window.close();
+    for (const reset of restore.reverse()) reset();
+  }
+}

@@ -1,3 +1,4 @@
+import { reviewDrafts } from "./review-native-drafts.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ async function session(check) {
       if (from !== origin) return response.status;
       assert.equal(response.status, 200);
       return response.json();
-    });
+    }, server);
   } finally { await server.close(); }
 }
 const draft = { kind: "save", account: "demo-a", revision: 0, recipient: "author@example.test",
@@ -46,6 +47,7 @@ try {
     assert.equal((await call({ kind: "delete", account: "demo-a", id: saved.id, revision: 2 })).data, null);
     assert.deepEqual(await list("demo-a"), []);
   });
+  await session((call, server) => reviewDrafts(server, call, directory));
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
 } finally {
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
