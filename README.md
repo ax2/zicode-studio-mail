@@ -35,8 +35,18 @@ bun run smoke:native
 
 `bun run verify` 检查类型、组件测试、构建和打包，`bun run test:native` 运行 Rust 测试。`bun run smoke:native` 使用临时 SQLite 数据库，重启宿主检查双账号、跨文件夹星标及待同步取消操作，并检查草稿重开和修订冲突。附件提醒测试通过邮件界面保存中英文草稿，使用本地接收端记录确认次数，覆盖返回编辑、取消、连续确认、引用历史和已附文件。正常调试模式仍禁止发送，测试不连接外部邮箱。
 
-应用通过 @zicode/studio-sdk 引入共享的命令类型、国际化、输入法处理和页头插槽。sdk/index.ts 和 package.json 固定自 Studio 的 packages/studio-sdk。桌面构建映射到宿主的 frontend/src/studio-sdk.ts。
+应用通过 @zicode/studio-sdk 引入共享的命令类型、国际化、输入法处理和页头插槽。sdk/index.ts 和 sdk/package.json 来自独立的 SDK 发行包。桌面构建映射到宿主的 frontend/src/studio-sdk.ts。
 
 更新 package.json 版本，先推送 main，再推送相同版本的 vX.Y.Z 标签。Windows CI 校验前端、Rust 与重启读写，发布 studio-mail.json。制品仅含应用源码和测试、两份样式、中文词条及本地存储模块。主项目校验标签、提交和摘要，按版本更新锁文件并生成 PR。调试数据、SDK 副本和开发宿主均不进入桌面快照。
 
 桌面仓库为每个子应用单独提交升级 PR。桌面构建只按已合入的锁文件恢复应用版本。本仓的开发分支和未合入的升级不影响桌面发版。标签发布要求工作树干净，包小于 8 MiB 且最多 500 个文件。详见[交付流程](https://github.com/ax2/zicode-studio-desktop/blob/main/docs/studio-apps.md)。
+
+## 单独运行和升级 SDK
+
+在本仓库使用 Node 22、Bun 1.4.3、Git 和 curl。运行 `bun install --frozen-lockfile` 时从 [Studio SDK](https://github.com/ax2/zicode-studio-sdk) 的正式发布包按锁恢复，无需桌面源码或相邻工作目录。
+
+- `bun run dev` 启动[内存模式](http://127.0.0.1:5192/)。在 `src/` 设置断点，开发宿主位于 `dev/`。
+- `bun run dev:native` 启动[独立 Rust 服务](http://127.0.0.1:5182/)。服务只监听本机。按 Ctrl+C 停止。操作系统的窗口和授权仍需在桌面验收。
+- 切换分支后可运行 `bun run sdk:restore`。通过 `bun run sdk:verify` 检查文件，通过 `bun run verify` 验证应用。首次离线恢复可用环境变量 `STUDIO_SDK_ARCHIVE` 指定对应版本的 `studio-sdk.json`。摘要和版本检查仍会执行。
+
+[使用清单](studio-sdk.files.json)中的路径都由[版本锁](studio-sdk.lock.json)管理。请在 SDK 仓库修改共享模块，本地编辑会阻止覆盖。[自动升级](.github/workflows/studio-sdk.yml)每六小时检查正式版，兼容升级只修改 SDK 锁，检查通过后合并。应用包声明接口版本 `1.0.0`，不包含 SDK 源码。更新 SDK 不会发布应用或桌面安装包。
