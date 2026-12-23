@@ -429,12 +429,13 @@ it("keeps the sidebar outside the inbox and remembers the reading split after re
   try {
     const first = render(view);
     const tree = within(navigation);
+    const reference = await tree.findByRole("button", { name: "Reference" });
     const inbox = await within(navigation).findByRole("button", { name: "Inbox" });
     expect(tree.getByRole("navigation", { name: "Mailbox accounts" })).toBeTruthy();
     expect(first.container.querySelector(".mail-account-tree")).toBeNull();
     inbox.focus();
     fireEvent.keyDown(inbox, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(await within(navigation).findByRole("button", { name: "Reference" }));
+    expect(document.activeElement).toBe(reference);
 
     const layout = first.container.querySelector(".mail-workspace-inbox .mail-inbox-layout");
     fireEvent.click(await first.findByRole("button", { name: "Stacked mail panes" }));
