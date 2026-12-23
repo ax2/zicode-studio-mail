@@ -25,8 +25,11 @@ async function session(check) {
 }
 const draft = { kind: "save", account: "demo-a", revision: 0, recipient: "author@example.test",
   subject: "Offline draft", body: "只保存在隔离的 SQLite 中" };
+const stars = (account, action = { kind: "list" }) => ({ kind: "stars", account, action });
+const inbox = { kind: "stage", folder: "INBOX", epoch: 1, id: "1", starred: true };
+const archive = { ...inbox, folder: "Archive" };
 try {
-  let saved;
+  let saved, cancellation;
   await session(async call => {
     assert.equal(await call(draft, "https://example.invalid"), 403);
     assert.equal((await call({ kind: "accounts" })).data.length, 2);
@@ -35,8 +38,24 @@ try {
     assert.equal((await call({ kind: "send" })).error, "mail_invalid");
     assert.equal((await call({ ...draft, scope: "other" })).error, "mail_invalid");
     assert.equal((await call({ kind: "writeFolderRefresh", minutes: 5 })).data.minutes, 5);
+    for (const action of [inbox, archive]) {
+      assert.ok((await call(stars("demo-a", action))).data.revision);
+    }
+    assert.deepEqual((await call(stars("demo-g"))).data, []);
+    assert.ok((await call(stars("demo-g", { ...inbox, folder: "", epoch: 0 }))).data.revision);
   });
-  await session(async call => {
+  await session(async (call, server) => {
+    const { withSamples } = await server.ssrLoadModule("/dev/fixtures.ts");
+    const local = withSamples(async request => (await call(request)).data);
+    const search = (account, pending = false) => local({ kind: "starredSearch", account, pending, offset: 0 })
+      .then(page => page.items.map(row => [row.folder, row.starred]));
+    assert.deepEqual(await search("demo-a"), [["INBOX", true], ["Archive", true]]);
+    assert.deepEqual(await search("demo-g"), [["INBOX", true]]);
+    cancellation = (await call(stars("demo-a", { ...archive, starred: false }))).data;
+    assert.ok(cancellation.revision);
+    assert.deepEqual(await search("demo-a"), [["INBOX", true]]);
+    assert.deepEqual(await search("demo-a", true), [["INBOX", true], ["Archive", false]]);
+    assert.equal((await call(stars("demo-a", { kind: "confirm", ...cancellation }))).error, "mail_invalid");
     const list = account => call({ kind: "drafts", account }).then(r => r.data);
     assert.equal((await list("demo-a"))[0].body, draft.body);
     assert.deepEqual(await list("demo-g"), []);
@@ -47,7 +66,14 @@ try {
     assert.equal((await call({ kind: "delete", account: "demo-a", id: saved.id, revision: 2 })).data, null);
     assert.deepEqual(await list("demo-a"), []);
   });
-  await session((call, server) => reviewDrafts(server, call, directory));
+  await session(async (call, server) => {
+    const pending = (await call(stars("demo-a"))).data;
+    assert.equal(pending.length, 2);
+    assert.deepEqual(pending.find(row => row.folder === "Archive"),
+      { id: "1", folder: "Archive", epoch: 1, starred: false, revision: cancellation.revision });
+    console.log("Verified offline stars across accounts, folders and restarts, including pending removal");
+    await reviewDrafts(server, call, directory);
+  });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
 } finally {
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });

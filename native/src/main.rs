@@ -1,5 +1,6 @@
 //! Local-only debug host. No credential store, network client, or Studio profile.
 mod accounts;
+mod demo_stars;
 pub mod directory_preferences;
 mod drafts;
 mod pane_preferences;
@@ -19,6 +20,10 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    Stars {
+        account: String,
+        action: demo_stars::Action,
+    },
     UpdateAccount {
         account: String,
         #[serde(rename = "displayName")]
@@ -105,6 +110,8 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
     db.execute_batch(signatures::SCHEMA)
         .map_err(|_| "mail_storage")?;
+    db.execute_batch(demo_stars::SCHEMA)
+        .map_err(|_| "mail_storage")?;
     db.execute_batch(directory_preferences::SCHEMA)
         .map_err(|_| "mail_storage")?;
     db.execute_batch(include_str!("draft_attachments.sql"))
@@ -120,6 +127,7 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
 fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
+        Request::Stars { account, action } => demo_stars::operate(&db, scope, &account, action),
         Request::ReadPreferences => preferences::read(&mut db),
         Request::ReadFolderRefresh { legacy_minutes } => {
             preferences::read_folder_refresh(&mut db, legacy_minutes)

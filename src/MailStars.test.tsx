@@ -75,6 +75,44 @@ it("isolates IMAP folders, UID validity and account; uncertain receipts remain r
     action: { kind: "stage", folder: "Archive", epoch: 8, id: "42", starred: true } });
 });
 
+it("adopts an offline cancellation that superseded a retry during authorization", async () => {
+  let pending = { id: "42", folder: "", epoch: 0, starred: true, revision: "original" };
+  const local = vi.fn(async ({ action }) => action.kind === "list" ? [pending] : null);
+  let authorize!: () => void;
+  const grant = new Promise(resolve => { authorize = () => resolve({ connected: true, modify: true }); });
+  const gmail = vi.fn(async ({ kind }) => kind === "status" ? grant
+    : { completed: ["42"], incomplete: [], unknown: [], error: null });
+  render(<MailStars accounts={accounts} local={local as Invoke} gmail={gmail as Invoke}>
+    <MailStar subject="Current" message={message} />
+  </MailStars>);
+  fireEvent.click(await screen.findByText("Star not synced · Retry"));
+  await waitFor(() => expect(gmail).toHaveBeenCalledTimes(1));
+  pending = { ...pending, revision: "cancel", starred: false };
+  await act(async () => authorize());
+  expect(gmail).toHaveBeenCalledTimes(1);
+  expect(buttons("Star message")[0].disabled).toBe(false);
+  click("Star not synced · Retry");
+  await waitFor(() => expect(screen.queryByText("Star not synced · Retry")).toBeNull());
+  expect(gmail).toHaveBeenLastCalledWith({ kind: "modifyMessages", accountId: "g", ids: ["42"],
+    addLabels: [], removeLabels: ["STARRED"] });
+  expect(local).toHaveBeenLastCalledWith({ kind: "stars", account: "g", action: { kind: "confirm", revision: "cancel" } });
+});
+
+it("drops a retry already cleared elsewhere without writing or confirming again", async () => {
+  const row = { id: "42", folder: "", epoch: 0, starred: true, revision: "old" };
+  const local = vi.fn().mockResolvedValueOnce([row]).mockResolvedValue([]);
+  const gmail = vi.fn(async () => ({ connected: true, modify: true }));
+  render(<MailStars accounts={accounts} local={local as Invoke} gmail={gmail as Invoke}>
+    <MailStar subject="Current" message={message} starred />
+  </MailStars>);
+  fireEvent.click(await screen.findByText("Star not synced · Retry"));
+  await waitFor(() => expect(buttons("Remove star")[0].disabled).toBe(false));
+  expect(screen.queryByText("Star not synced · Retry")).toBeNull();
+  expect(gmail).toHaveBeenCalledTimes(1);
+  expect(gmail).toHaveBeenCalledWith({ kind: "status", accountId: "g" });
+  expect(local.mock.calls.map(([request]) => request.action.kind)).toEqual(["list", "list"]);
+});
+
 it("does not send a write when the account disappears during authorization", async () => {
   let resolve!: (grant: object) => void;
   const remote = vi.fn(() => new Promise(done => { resolve = done; }));
