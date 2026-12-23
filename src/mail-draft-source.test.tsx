@@ -10,10 +10,15 @@ const stored = {
   attachments: [{ id: "file", name: "keep.txt", size: 4 }], gmailReply: true,
 };
 
-function draftHost(save: () => unknown) {
+function draftHost(save: () => unknown, reload?: () => unknown) {
+  let initial = true;
   const invoke = vi.fn(async request => {
     if (request.kind === "accounts") return [{ id: "local", provider: "gmail", address: "owner@example.test" }];
-    if (request.kind === "drafts") return [stored];
+    if (request.kind === "drafts") {
+      if (!initial && reload) return reload();
+      initial = false;
+      return [stored];
+    }
     if (request.kind === "save") return save();
     throw Error("Unexpected request");
   });
@@ -26,8 +31,8 @@ function draftHost(save: () => unknown) {
       default: throw Error("Unexpected Gmail request");
     }
   });
-  render(<Mail invoke={invoke as Invoke} gmailTransport={gmail as Invoke} />);
-  return { invoke, gmail };
+  const view = render(<Mail invoke={invoke as Invoke} gmailTransport={gmail as Invoke} />);
+  return { invoke, gmail, view };
 }
 
 const click = async (name: string) => {
@@ -80,6 +85,140 @@ it.each([
     expect(screen.getByText(/Changing the recipient or subject/)).toBeTruthy();
   }
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+});
+
+const copyLabel = "Save as a new draft";
+const draftChange = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+const newer = { ...stored, revision: 4, subject: "Other window", body: "Their edit" };
+const text = { subject: "Local notes", recipient: "new@example.test", body: "My unsaved text" };
+const copy = { ...text, id: "copy", revision: 1 };
+const refuseUpdate = () => { throw Error("mail_conflict"); };
+
+async function conflict() {
+  await click(stored.subject);
+  draftChange("Recipient", text.recipient);
+  draftChange("Mail subject", text.subject);
+  draftChange("Message body", text.body);
+  await click("Save draft");
+}
+
+it.each(["edited", "removed", "unavailable"])("saves only local text after the original is %s", async state => {
+  setLocale("en");
+  const save = vi.fn().mockImplementationOnce(refuseUpdate).mockReturnValue(copy);
+  const { invoke, gmail } = draftHost(save, () => {
+    if (state === "unavailable") throw Error("mail_storage");
+    const updated = { ...copy, body: "More recent text" };
+    return state === "edited" ? [updated, newer] : [updated];
+  });
+  await conflict();
+  expect(save).toHaveBeenCalledOnce();
+  expect(screen.getByRole("alert").textContent).toMatch(/attachments or reply/i);
+  expect(screen.getByRole("button", { name: "Save draft" }).matches(":disabled")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review before sending" })).toBeNull();
+  draftChange("Message body", "More recent text");
+  await click(copyLabel);
+  expect(invoke).toHaveBeenCalledWith({
+    kind: "save", account: "local", id: undefined, revision: 0, ...text, body: "More recent text",
+  });
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "More recent text");
+  expect(screen.getByRole("button", { name: text.subject, pressed: true })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: copyLabel })).toBeNull();
+  expect(screen.queryByText(/keep\.txt/)).toBeNull();
+  expect(screen.queryByText(/Changing the recipient or subject/)).toBeNull();
+  expect(screen.queryByRole("button", { name: stored.subject })).toBeNull();
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  expect(gmail).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "send" }));
+  expect(invoke).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "delete" }));
+  if (state === "edited") {
+    await click(newer.subject);
+    expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+    expect(screen.getByText(/keep\.txt/)).toBeTruthy();
+  } else {
+    expect(screen.queryByRole("button", { name: newer.subject })).toBeNull();
+  }
+  if (state === "unavailable") expect(screen.getByRole("alert").textContent).toMatch(/copy was saved/i);
+  else expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("explains a conflict in Chinese and rejects a copy receipt that reuses the original ID", async () => {
+  setLocale("zh-CN");
+  const save = vi.fn().mockImplementationOnce(refuseUpdate).mockReturnValueOnce({ id: stored.id, revision: 1 });
+  draftHost(save);
+  await click(stored.subject);
+  draftChange("邮件正文", "保留此处的修改");
+  await click("保存草稿");
+  const warning = screen.getByRole("alert");
+  const button = screen.getByRole("button", { name: "另存为新草稿" });
+  expect(button.getAttribute("aria-describedby")).toBe(warning.id);
+  expect(warning.textContent).toContain("新草稿不包含附件，也不关联原邮件");
+  await click("另存为新草稿");
+  expect(screen.getByText(/无法确认草稿是否已保存/)).toBeTruthy();
+  expect(screen.getByLabelText("邮件正文")).toHaveProperty("value", "保留此处的修改");
+  expect(button.matches(":disabled")).toBe(false);
+});
+
+it("keeps a conflicting edit after a failed copy and prevents duplicate saves while retrying", async () => {
+  setLocale("en");
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const save = vi.fn().mockImplementationOnce(refuseUpdate).mockRejectedValueOnce(Error("mail_storage"))
+    .mockReturnValueOnce(pending);
+  const { invoke } = draftHost(save, () => [copy, newer]);
+  await conflict();
+  await click(copyLabel);
+  expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  const button = screen.getByRole("button", { name: copyLabel });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(save).toHaveBeenCalledTimes(3);
+  expect(button.matches(":disabled")).toBe(true);
+  await act(async () => finish(copy));
+  expect(screen.getByRole("button", { name: text.subject, pressed: true })).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "drafts", account: "local" });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["Reload drafts", stored.subject])("keeps the conflict on cancellation and reloads the latest version via %s", async action => {
+  setLocale("en");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const save = vi.fn(refuseUpdate);
+  draftHost(save, () => [newer]);
+  await conflict();
+  await click(action);
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: copyLabel })).toBeTruthy();
+  await click(action);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+  expect(screen.queryByRole("button", { name: copyLabel })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it.each(["save", "refresh"])("ignores a late conflict copy %s after replacing the local profile", async phase => {
+  setLocale("en");
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const save = vi.fn().mockImplementationOnce(refuseUpdate).mockReturnValueOnce(phase === "save" ? pending : copy);
+  const { view, invoke } = draftHost(save, () => pending);
+  await conflict();
+  await click(copyLabel);
+  expect(invoke).toHaveBeenLastCalledWith(expect.objectContaining({ kind: phase === "save" ? "save" : "drafts" }));
+  const replacement = vi.fn(async request => request.kind === "accounts"
+    ? [{ id: "local", provider: "gmail", address: "other@example.test" }] : [newer]);
+  view.rerender(<Mail invoke={replacement as Invoke} />);
+  await click(newer.subject);
+  draftChange("Message body", "New profile edit");
+  await act(async () => finish(phase === "save" ? copy : [copy, stored]));
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "New profile edit");
+  expect(screen.queryByRole("button", { name: text.subject })).toBeNull();
+  expect(screen.queryByRole("button", { name: copyLabel })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(replacement).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledTimes(phase === "save" ? 4 : 5);
 });
 
 // Two profiles can contain the same local IDs. Only the binding that started

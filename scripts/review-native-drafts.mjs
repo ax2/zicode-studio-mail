@@ -111,6 +111,31 @@ export async function reviewDrafts(server, call, directory, deliver) {
     assert.notEqual(submissions[0].draftId, submissions[1].draftId);
     assert.deepEqual((await savedDrafts()).map(row => row.subject).sort(), cases.map(([subject]) => subject).sort());
     console.log("Verified saved Chinese and English drafts, quotes, attachment, cancel, return and single confirmation");
+
+    // A second writer updates the same SQLite row after the composer opened it.
+    input("Mail subject", "Window A");
+    input("Message body", "我的本地修改");
+    const other = await local({ kind: "save", account, ...attachment, recipient: "receiver@example.test",
+      subject: "Window B", body: "Saved in another window" });
+    await click("Save draft");
+    await click("Save as a new draft");
+    await screen.findByText("Saved as a new draft. The original was left unchanged.");
+    await waitFor(() => assert(!screen.getByRole("button", { name: "Window B" }).matches(":disabled")));
+    assert.equal(screen.getByLabelText("Message body").value, "我的本地修改");
+    assert.equal(submissions.length, 2);
+    const drafts = await savedDrafts();
+    assert.equal(drafts.length, cases.length + 1);
+    const original = drafts.find(row => row.id === attachment.id);
+    const copy = drafts.find(row => row.subject === "Window A");
+    assert.equal(original.revision, other.revision);
+    assert.equal(original.body, "Saved in another window");
+    assert.equal(original.attachments[0].name, "review.txt");
+    assert.notEqual(copy.id, original.id);
+    assert.equal(copy.revision, 1);
+    assert.equal(copy.recipient, "receiver@example.test");
+    assert.equal(copy.body, "我的本地修改");
+    assert.deepEqual(copy.attachments, []);
+    console.log("Verified conflict recovery in SQLite without copying attachments or overwriting the original");
   } finally {
     app?.destroy();
     // React may finish scheduler work on the following turn after unmount.
