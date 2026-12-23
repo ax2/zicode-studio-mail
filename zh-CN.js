@@ -255,6 +255,8 @@ export default {
   "Download attachment": "下载附件",
   "Saving attachment…": "正在保存附件…",
   "Attachment saved.": "附件已保存。",
+  "Could not verify attachment filenames. Choose the destination again.": "无法确认附件文件名。请重新选择目标文件夹。",
+  "Could not confirm the attachment was saved. Check the destination before retrying.": "无法确认附件是否已保存。请先检查目标文件夹再重试。",
   "Download canceled.": "已取消下载。",
   "A file with that name already exists. Choose another name.": "已存在同名文件，请选择其他名称。",
   "Connect this mail account to download attachments.": "请连接此邮箱账号以下载附件。",

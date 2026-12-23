@@ -105,6 +105,22 @@ it.each([false, true])("reports a pending attachment and allows the same button 
   expect(invoke.mock.calls).toEqual([[request], [request]]);
 });
 
+it.each([null, {}, { saved: "false" }, { saved: 1 }])("keeps an unconfirmed single download distinct from cancellation (%j)", async receipt => {
+  setLocale("en");
+  const invoke = vi.fn().mockResolvedValueOnce(receipt).mockResolvedValueOnce({ saved: true });
+  render(<MailAttachments message={{ accountId: "demo", id: "mail" }} invoke={invoke as Invoke}
+    items={[{ id: 2, name: "report.txt", size: 14, selection: "part" }]}/>);
+  const download = screen.getByRole("button", { name: "Download attachment report.txt" });
+  fireEvent.click(download);
+  await screen.findByText("Could not confirm the attachment was saved. Check the destination before retrying.");
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(download.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(download);
+  await screen.findByText("Attachment saved.");
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke.mock.calls[0]).toEqual(invoke.mock.calls[1]);
+});
+
 it("preserves cached attachment details and resumes downloads after reconnection", async () => {
   setLocale("en");
   const items = [{ id: 0, name: "evidence.bin", size: 27 }];
