@@ -1573,6 +1573,58 @@ it.each(["gmail", "alibaba"] as const)(
   },
 );
 
+it.each(["gmail", "alibaba"].flatMap(provider => [true, false].map(confirmed => ({ provider, confirmed }))))(
+  "isolates late $provider search read receipts across profiles (confirmed: $confirmed)", async ({ provider, confirmed }) => {
+  setLocale("en");
+  const gmail = provider === "gmail";
+  const accounts = [{ id: "shared", provider, address: "owner@example.test" }];
+  const hit = { account: "shared", address: accounts[0].address, provider, id: "42", uid: 42,
+    folder: gmail ? null : "INBOX", epoch: gmail ? null : 7, subject: "Search result", sender: "Team", unread: true };
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const writes: string[] = [];
+  const source = (title: string) => vi.fn(async (request: Parameters<Invoke>[0]) => {
+    switch (request.kind) {
+      case "accounts": return accounts;
+      case "search": return { items: [hit], more: false };
+      case "status": return { connected: true, read: true, modify: true };
+      case "credentialStatus": return { enabled: true, configured: true };
+      case "cachedPage": {
+        const items = [{ ...hit, subject: title }];
+        return gmail ? { items, nextCursor: null } : { uidValidity: 7, messages: items, next: null };
+      }
+      case "cachedBody": return { plainText: "Cached body", text: "Cached body" };
+      case "setRead":
+      case "modifyMessages":
+        writes.push(title);
+        await pending;
+        if (!confirmed) throw Error("mail_management_failed");
+        return { completed: [gmail ? "42" : 42], incomplete: [], unknown: [] };
+      default: return [];
+    }
+  });
+  const mail = (invoke: Invoke) => <Mail invoke={invoke} gmailTransport={invoke} transport={invoke} />;
+  const app = render(mail(source("Previous") as Invoke));
+  const search = async () => {
+    fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "Team" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    return screen.findByRole("button", { name: /Search result.*Unread/ });
+  };
+  await screen.findByRole("button", { name: /Previous.*Unread/ });
+  fireEvent.click(await search());
+  fireEvent.click(await screen.findByRole("button", { name: "Mark as read" }));
+  await waitFor(() => expect(writes).toEqual(["Previous"]));
+  const next = source("Replacement");
+  app.rerender(mail(next as Invoke));
+  await screen.findByRole("button", { name: /Replacement.*Unread/ });
+  await search();
+  await act(async () => finish());
+  expect(screen.getByRole("button", { name: /Replacement.*Unread/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Search result.*Unread/ })).toBeTruthy();
+  expect(next.mock.calls.filter(([r]) => r.kind === "search")).toHaveLength(1);
+  expect(writes).toEqual(["Previous"]);
+});
+
 it.each(["gmail", "alibaba"].flatMap(provider => [true, false].map(early => ({ provider, early }))))(
   "keeps a submitted $provider search change through an account remount (early receipt: $early)", async ({ provider, early }) => {
   setLocale("en");

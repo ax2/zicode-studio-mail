@@ -576,7 +576,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     </section>}
     <div className="mail-workspace-body" hidden={view !== "mail"} ref={mailBody}>
     <MailStars accounts={accounts} local={invoke} gmail={gmailTransport} alibaba={transport}>
-    <SearchReadSync gmail={gmailAuthorizations}>
+    <SearchReadSync gmail={gmailAuthorizations} source={source}>
     <div className="mail-workspace-search" ref={searchPane} hidden={searchInInbox || (inWorkspace && pane !== "search")}>
     <MailPreviewActive.Provider value={workspaceActive && view === "mail" && (!inWorkspace || pane === "search")}>
     {account&&<CachedMailSearch searchVersion={searchVersion} accounts={accounts} current={account} invoke={invoke} gmail={gmailTransport} alibaba={transport} canDownloadFromCurrent={canDownloadFromCurrent}
