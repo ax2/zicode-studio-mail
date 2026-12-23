@@ -11,28 +11,38 @@ const samples = [
   ["Sam", "Offline workspace", "These sample messages are stored locally. Nothing you write here will be sent."],
 ];
 
+export type PendingStar = { id: string; folder: string; epoch: number; starred: boolean; revision: string };
+
 function messages(account: string) {
   const owner = accounts.find(row => row.id === account);
   if (!owner) return [];
-  return samples.map(([name, title, text], index) => ({
+  const inbox = samples.map(([name, title, text], index) => ({
     account, provider: owner.provider, address: owner.address, id: String(index + 1), uid: index + 1,
     sender: name + "@example.test", from: name + "@example.test", senderName: name,
     to: owner.address, subject: title, text, snippet: text, plainText: text,
     date: "2026-12-" + (21 - index), unread: index === 0, folder: "INBOX", epoch: 1,
   }));
+  // Reuse UID 1 in another IMAP folder so a lookup by UID alone is observable.
+  if (owner.provider === "alibaba") {
+    const text = "This archived note shares a UID with a different inbox message.";
+    inbox.push({ ...inbox[0], folder: "Archive", subject: "Archived note", unread: false,
+      text, snippet: text, plainText: text });
+  }
+  return inbox;
 }
 
 // Only fixed, local samples are readable. No provider credentials or network transport.
 export function provider(gmail: boolean): Invoke {
   return (async (r: Record<string, unknown>) => {
-    const rows = messages(String(r.accountId));
+    const rows = messages(String(r.accountId)).filter(row => row.folder === (r.folder ?? "INBOX"));
     switch (r.kind) {
       case "status": return { connected: false, read: false, send: false, modify: false };
       case "credentialStatus": return { enabled: false, configured: false };
-      case "cachedFolders": case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
+      case "cachedFolders": return [{ id: "INBOX", name: "Inbox" }, { id: "Archive", name: "Archive" }];
+      case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
       case "cachedPage": return gmail ? { items: rows, nextCursor: null } : { uidValidity: 1, messages: rows, next: null };
       case "cachedBody": {
-        const message = rows.find(row => row.id === String(r.id ?? r.uid));
+        const message = rows.find(row => row.id === String(r.id ?? r.uid) && (gmail || row.epoch === r.uidValidity));
         return message ? { ...message, summary: message, attachments: [] } : null;
       }
       default: throw Error("Offline demo");
@@ -46,10 +56,21 @@ export function withSamples(local: Invoke): Invoke {
       const term = String(r.query ?? "").trim().toLowerCase();
       const items = accounts.filter(row => !r.account || row.id === r.account)
         .flatMap(row => messages(row.id))
+        .filter(row => !r.label || row.folder === r.label)
         .filter(row => [row.sender, row.subject, row.text].join(" ").toLowerCase().includes(term));
       return { items, more: false };
     }
-    if (r.kind === "stars" && (r.action as {kind:string})?.kind === "list") return [];
+    if (r.kind === "starredSearch") {
+      const account = String(r.account);
+      const pending = await local<PendingStar[]>({ kind: "stars", account, action: { kind: "list" } });
+      const items = messages(account).flatMap(row => {
+        const gmail = row.provider === "gmail";
+        const star = pending.find(item => item.id === row.id && item.folder === (gmail ? "" : row.folder)
+          && item.epoch === (gmail ? 0 : row.epoch));
+        return star && (r.pending || star.starred) ? [{ ...row, starred: star.starred }] : [];
+      });
+      return { items: items.slice(Number(r.offset)), more: false };
+    }
     if (r.kind === "searchViews" && (r.action as {kind:string})?.kind === "list") return { views: [], selected: null };
     return local(r);
   }) as Invoke;

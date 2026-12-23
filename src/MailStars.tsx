@@ -71,17 +71,27 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
       publish({ starred, revision, busy: true });
       const remote = isGmail ? gmail : alibaba;
       if (!remote || !navigator.onLine || !valid()) throw Error("mail_offline");
-      // Do not replay a superseded offline change. The provider checks the
-      // current label/flag before setting it, including after a lost receipt.
-      if (retry) {
-        const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
-        if (!rows.some(item => item.revision === revision && item.starred === starred && key(account, item) === id)) {
-          throw Error("mail_inbox_changed");
-        }
-      }
       const grant = isGmail
         ? await remote<{ connected: boolean; modify: boolean }>({ kind: "status", accountId: account }).then(r => r.connected && r.modify)
         : await remote<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId: account }).then(r => r.enabled && r.configured);
+      // Authorization may outlive the pending change. Re-read just before
+      // retrying so a newer intent remains visible and requires its own click.
+      if (retry) {
+        const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
+        const latest = rows.find(item => key(account, item) === id);
+        if (!latest) {
+          setStates(items => {
+            const next = new Map(items);
+            next.delete(id);
+            return next;
+          });
+          return;
+        }
+        if (latest.revision !== revision || latest.starred !== starred) {
+          publish(latest);
+          return;
+        }
+      }
       if (!grant || !valid() || !navigator.onLine) throw Error("mail_unavailable");
       const receipt = await remote<MailManagementReceipt>(isGmail
         ? { kind: "modifyMessages", accountId: account, ids: [message.id],

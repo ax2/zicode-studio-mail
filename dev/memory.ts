@@ -1,10 +1,11 @@
 import type { Draft, Invoke } from "../src";
 import type { MailAccount } from "../src/MailAccountManagement";
-import { accounts } from "./fixtures";
+import { accounts, type PendingStar } from "./fixtures";
 
 export function memoryMail(): Invoke {
   const rows: MailAccount[] = structuredClone(accounts);
   const drafts = new Map<string, Draft[]>();
+  const stars = new Map<string, PendingStar[]>();
   const preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
   const panes = { directory: 272, layout: "columns", columns: 39, rows: 44 };
   let minutes = 0;
@@ -28,6 +29,17 @@ export function memoryMail(): Invoke {
     }
     if (!owner) throw Error("mail_account_not_found");
     switch (r.kind) {
+      case "stars": {
+        const action = r.action as { kind: "list" } | ({ kind: "stage" } & Omit<PendingStar, "revision">);
+        const pending = stars.get(account) ?? [];
+        if (action.kind === "list") return structuredClone(pending);
+        if (action.kind !== "stage") throw Error("mail_invalid");
+        const { id, folder, epoch, starred } = action;
+        const revision = crypto.randomUUID();
+        stars.set(account, [{ id, folder, epoch, starred, revision },
+          ...pending.filter(row => row.id !== id || row.folder !== folder || row.epoch !== epoch)]);
+        return { revision };
+      }
       case "save": {
         const previous = list.find(item => item.id === r.id);
         if (r.id ? !previous || previous.revision !== r.revision : r.revision !== 0) throw Error("mail_conflict");
