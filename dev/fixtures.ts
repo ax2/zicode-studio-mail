@@ -59,7 +59,9 @@ export function withSamples(local: Invoke): Invoke {
       const folder = filters?.folder ?? r.label;
       const sender = filters?.sender.trim().toLowerCase();
       const term = String(r.query ?? "").trim().toLowerCase();
-      const items = accounts.filter(row => !r.account || row.id === r.account)
+      const active = await local<{ id: string }[]>({ kind: "accounts" });
+      if (r.account && !active.some(row => row.id === r.account)) throw Error("mail_account_not_found");
+      const items = active.filter(row => !r.account || row.id === r.account)
         .flatMap(row => messages(row.id))
         .filter(row => !folder || row.folder === folder)
         .filter(row => !sender || row.sender.toLowerCase().includes(sender))
@@ -79,7 +81,6 @@ export function withSamples(local: Invoke): Invoke {
       });
       return { items: items.slice(Number(r.offset)), more: false };
     }
-    if (r.kind === "searchViews" && (r.action as {kind:string})?.kind === "list") return { views: [], selected: null };
     return local(r);
   }) as Invoke;
 }

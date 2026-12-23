@@ -28,8 +28,11 @@ const draft = { kind: "save", account: "demo-a", revision: 0, recipient: "author
 const stars = (account, action = { kind: "list" }) => ({ kind: "stars", account, action });
 const inbox = { kind: "stage", folder: "INBOX", epoch: 1, id: "1", starred: true };
 const archive = { ...inbox, folder: "Archive" };
+const views = (account, action = { kind: "list" }) => ({ kind: "searchViews", account, action });
+const filters = { sender: "Lin", folder: "Archive", start: "2026-12-21", end: "2026-12-21" };
+const saveView = { kind: "save", name: "归档", filters };
 try {
-  let saved, cancellation;
+  let saved, cancellation, viewId;
   await session(async call => {
     assert.equal(await call(draft, "https://example.invalid"), 403);
     assert.equal((await call({ kind: "accounts" })).data.length, 2);
@@ -43,10 +46,25 @@ try {
     }
     assert.deepEqual((await call(stars("demo-g"))).data, []);
     assert.ok((await call(stars("demo-g", { ...inbox, folder: "", epoch: 0 }))).data.revision);
+    viewId = (await call(views("demo-a", saveView))).data.selected;
+    assert.ok(viewId);
+    assert.equal((await call(views("demo-a", saveView))).error, "mail_view_duplicate");
+    assert.equal((await call(views("demo-a", { ...saveView, filters: { ...filters, query: "excluded" } }))).error, "mail_invalid");
+    assert.deepEqual((await call(views("demo-g"))).data.views, []);
+    assert.equal((await call(views("demo-g", { kind: "delete", id: viewId }))).error, "mail_view_missing");
   });
   await session(async (call, server) => {
     const { withSamples } = await server.ssrLoadModule("/dev/fixtures.ts");
     const local = withSamples(async request => (await call(request)).data);
+    const savedViews = (await local(views("demo-a"))).views;
+    assert.deepEqual(savedViews, [{ id: viewId, name: saveView.name, filters }]);
+    const run = () => local({ kind: "filteredSearch", account: "demo-a", filters: savedViews[0].filters, query: "", offset: 0 });
+    assert.deepEqual((await run()).items.map(row => row.subject), ["Archived note"]);
+    const renamed = await local(views("demo-a", { kind: "rename", id: viewId, name: "Archive" }));
+    assert.equal(renamed.selected, viewId);
+    assert.equal(renamed.views[0].name, "Archive");
+    assert.deepEqual((await local(views("demo-a", { kind: "delete", id: viewId }))).views, []);
+    assert.deepEqual((await run()).items.map(row => row.subject), ["Archived note"]);
     const search = (account, pending = false) => local({ kind: "starredSearch", account, pending, offset: 0 })
       .then(page => page.items.map(row => [row.folder, row.starred]));
     assert.deepEqual(await search("demo-a"), [["INBOX", true], ["Archive", true]]);
@@ -67,6 +85,8 @@ try {
     assert.deepEqual(await list("demo-a"), []);
   });
   await session(async (call, server) => {
+    assert.deepEqual((await call(views("demo-a"))).data.views, []);
+    console.log("Verified isolated saved searches, restart, reuse, rename and deletion");
     const pending = (await call(stars("demo-a"))).data;
     assert.equal(pending.length, 2);
     assert.deepEqual(pending.find(row => row.folder === "Archive"),
