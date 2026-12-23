@@ -68,6 +68,55 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   expect(screen.getByText("No matching cached messages.")).toBeTruthy();
 });
 
+it("clears applied filters while preserving the saved view and search scope", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [view] }).mockResolvedValueOnce({ items: [], more: false })
+    .mockResolvedValueOnce({ views: [view] });
+  render(<CachedMailSearch {...props} invoke={invoke} />);
+  await screen.findByText("Archive");
+  const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value;
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  change("Saved searches", view.id);
+  click("Run saved search");
+  await screen.findByText("No matching cached messages.");
+  click("Clear search");
+  expect(document.activeElement).toBe(screen.getByLabelText("Search cached mail"));
+  expect(value("Search scope")).toBe(first.id);
+  expect(value("Search Gmail label")).toBe("Archive");
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  for (const label of ["Filter by sender", "From date", "Through date"]) expect(value(label)).toBe("");
+  expect(invoke.mock.calls.map(([request]) => request.action?.kind ?? request.kind)).toEqual(["list", "filteredSearch", "list"]);
+});
+
+it("discards a late folder-only search after clearing it", async () => {
+  let finish!: (result: unknown) => void;
+  const invoke = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  render(<CachedMailSearch {...props} invoke={invoke as Invoke} />);
+  await screen.findByText("Archive");
+  change("Search Gmail label", "Archive");
+  click("Search");
+  expect(invoke).toHaveBeenCalledOnce();
+  click("Clear search");
+  await act(async () => finish({ items: [{ account: first.id, id: "old", subject: "Late result" }], more: false }));
+  expect(screen.queryByText("Late result")).toBeNull();
+  expect(screen.getByLabelText<HTMLSelectElement>("Search Gmail label").value).toBe("Archive");
+  expect(document.activeElement).toBe(screen.getByLabelText("Search cached mail"));
+});
+
+it.each(["Search", "Starred across folders"])("clears a failed %s without a keyword", async action => {
+  const invoke = vi.fn().mockRejectedValue(Error("mail_storage"));
+  render(<CachedMailSearch {...props} invoke={invoke} />);
+  await screen.findByText("Archive");
+  change("Search Gmail label", "Archive");
+  click(action);
+  await screen.findByRole("alert");
+  click("Clear search");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Retry search")).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
 it("never replays a removed account's view against another account or all mail", async () => {
   let resolve!: (value: unknown) => void;
   const pending = new Promise(done => { resolve = done; });
