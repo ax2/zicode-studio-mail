@@ -64,7 +64,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const messageKey = JSON.stringify(message);
-  const context = useRef({items, messageKey, canDownload, stale});
+  const context = useRef({items, messageKey, invoke, canDownload, stale});
   const previewSequence = useRef(0);
   const pending = useRef<(() => void) | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -77,9 +77,9 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     error?: string;
   } | null>(null);
   const [status, setStatus] = useState<{ context: typeof context.current; text: string } | null>(null);
-  if (context.current.items !== items || context.current.messageKey !== messageKey ||
+  if (context.current.invoke !== invoke || context.current.items !== items || context.current.messageKey !== messageKey ||
       context.current.canDownload !== canDownload || context.current.stale !== stale) {
-    context.current = {items, messageKey, canDownload, stale};
+    context.current = {items, messageKey, invoke, canDownload, stale};
   }
   const previewActive = useContext(MailPreviewActive);
   useEffect(() => {
@@ -89,19 +89,24 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     setPreview(null);
   }, [previewActive]);
   const ownerContext = context.current;
-  useEffect(() => () => {
-    if (context.current === ownerContext) context.current = {...ownerContext};
-    pending.current?.();
-    pending.current = null;
+  useEffect(() => {
+    // Release content from the previous connection even when the message and part IDs match.
+    setPreview(previous => previous?.context === ownerContext ? previous : null);
+    setStatus(previous => previous?.context === ownerContext ? previous : null);
+    return () => {
+      if (context.current === ownerContext) context.current = {...ownerContext};
+      pending.current?.();
+      pending.current = null;
+    };
   }, [ownerContext]);
-  const previewItem = preview?.item;
+  const visiblePreview = previewActive && preview?.context === ownerContext ? preview : null;
+  const previewItem = visiblePreview?.item;
   useLayoutEffect(() => {
     if (previewItem) closeButton.current?.focus();
     else returnFocus.current?.focus();
     returnFocus.current = null;
   }, [previewItem]);
   if (!invoke || !items?.length) return null;
-  const visiblePreview = preview?.context === context.current ? preview : null;
   function dismissPreview() {
     pending.current?.();
     pending.current = null;

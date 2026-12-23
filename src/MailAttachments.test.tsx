@@ -197,6 +197,68 @@ it.each(["escape", "close", "account", "permission", "stale", "unmount"] as cons
   expect(view.queryByLabelText("Attachment preview")).toBeNull();
 });
 
+it.each([
+  { accountId: "same", id: "mail" },
+  { accountId: "same", folder: "Archive", uidValidity: 7, uid: 9 },
+])("retires pending and loaded previews when only the connection changes for %o", async message => {
+  setLocale("en");
+  const items = [{ id: 1, name: "note.txt", size: 14, selection: "same-selection" }];
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const original = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({});
+  const current = vi.fn().mockResolvedValue({ kind: "text", text: "Current preview" });
+  const last = vi.fn().mockResolvedValue({ kind: "text", text: "Last preview" });
+  const view = (invoke: Invoke) => <MailAttachments message={message} items={items} invoke={invoke}/>;
+  const reader = render(view(original as Invoke));
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "Preview attachment note.txt" }));
+  open();
+  const { requestId } = original.mock.calls[0][0];
+  reader.rerender(view(current as Invoke));
+  expect(original).toHaveBeenLastCalledWith({ kind: "cancelAttachmentPreview", accountId: "same", requestId });
+  expect(current).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Attachment preview")).toBeNull();
+  open();
+  await screen.findByText("Current preview");
+  await act(async () => finish({ kind: "text", text: "Private old preview" }));
+  expect(screen.queryByText("Private old preview")).toBeNull();
+  expect(screen.getByText("Current preview")).toBeTruthy();
+  reader.rerender(view(last as Invoke));
+  expect(screen.queryByText("Current preview")).toBeNull();
+  open();
+  await screen.findByText("Last preview");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close preview" }));
+  expect(last).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: "downloadAttachment", ...message, part: 1, selection: items[0].selection, preview: true,
+  }));
+});
+
+it.each(["saved", "gmail_reauthorize", "mail_attachment_changed"])(
+  "ignores a late attachment result on a replaced connection (%s)", async outcome => {
+    setLocale("en");
+    const items = [{ id: 1, name: "letter.txt", size: 4, selection: "part" }];
+    let finish!: () => void;
+    const original = vi.fn(() => new Promise((resolve, reject) => {
+      finish = () => outcome === "saved" ? resolve({ saved: true }) : reject(Error(outcome));
+    }));
+    const current = vi.fn().mockResolvedValue({ saved: false });
+    const onReauthorize = vi.fn(), onStale = vi.fn();
+    const view = (invoke: Invoke) => <MailAttachments items={items} invoke={invoke} message={{accountId: "a", id: "same"}}
+      onReauthorize={onReauthorize} onStale={onStale}/>;
+    const reader = render(view(original as Invoke));
+    const download = () => fireEvent.click(screen.getByRole("button", { name: "Download attachment letter.txt" }));
+    download();
+    reader.rerender(view(current as Invoke));
+    await act(async () => { finish(); });
+    expect(onReauthorize).not.toHaveBeenCalled();
+    expect(onStale).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(current).not.toHaveBeenCalled();
+    download();
+    await screen.findByText("Download canceled.");
+    expect(current).toHaveBeenCalledOnce();
+  },
+);
+
 it("reports a failed image decode, allows saving and resets on reopening", async () => {
   setLocale("en");
   const items = [{ id: 0, name: "chart.png", size: 8, selection: "image" }];
