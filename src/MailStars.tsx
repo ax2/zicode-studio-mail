@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { MessageRef } from "./MailAttachments";
 import type { MailManagementReceipt } from "./MailMessageActions";
@@ -28,15 +28,24 @@ const Context = createContext<{
 export function MailStars({ local, gmail, alibaba, accounts, children }: Options & { children: ReactNode }) {
   const [states, setStates] = useState(new Map<string, State>());
   const [ready, setReady] = useState(new Map<string, boolean>());
-  const loading = useRef(new Set<string>());
-  const writing = useRef(new Set<string>());
-  const current = useRef(accounts);
-  current.current = accounts;
+  const source = useRef<{ local: Invoke; loading: Set<string>; writing: Set<string> } | null>(null);
+  const current = useRef({ accounts, gmail, alibaba });
+  useLayoutEffect(() => { current.current = { accounts, gmail, alibaba }; }, [accounts, gmail, alibaba]);
+  // Account and message IDs can recur in another profile. Keep in-flight
+  // requests and their locks tied to the lifetime of the local binding.
+  useLayoutEffect(() => {
+    source.current = { local, loading: new Set(), writing: new Set() };
+    setStates(new Map());
+    setReady(new Map());
+    return () => { source.current = null; };
+  }, [local]);
   const load = useCallback(async (account: string) => {
-    if (loading.current.has(account)) return;
-    loading.current.add(account);
+    const owner = source.current;
+    if (!owner || owner.local !== local || owner.loading.has(account)) return;
+    owner.loading.add(account);
     try {
       const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
+      if (source.current !== owner) return;
       if (!Array.isArray(rows)) throw Error("mail_storage");
       setStates(previous => {
         const next = new Map(previous);
@@ -45,7 +54,8 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
       });
       setReady(previous => new Map(previous).set(account, true));
     } catch {
-      loading.current.delete(account);
+      if (source.current !== owner) return;
+      owner.loading.delete(account);
       setReady(previous => new Map(previous).set(account, false));
     }
   }, [local]);
@@ -55,10 +65,15 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
     const row = identity(message);
     const id = key(account, row);
     const isGmail = "id" in message;
-    const valid = () => current.current.some(item => item.id === account && item.provider === (isGmail ? "gmail" : "alibaba"));
-    if (!valid() || writing.current.has(id) || (retry && !previous.revision)) return;
-    writing.current.add(id);
-    const publish = (state: State) => setStates(items => new Map(items).set(id, state));
+    const owner = source.current;
+    const remote = isGmail ? gmail : alibaba;
+    const valid = () => source.current === owner && remote === (isGmail ? current.current.gmail : current.current.alibaba)
+      && current.current.accounts.some(item => item.id === account && item.provider === (isGmail ? "gmail" : "alibaba"));
+    if (!owner || owner.local !== local || !valid() || owner.writing.has(id) || (retry && !previous.revision)) return;
+    owner.writing.add(id);
+    const publish = (state: State) => {
+      if (source.current === owner) setStates(items => new Map(items).set(id, state));
+    };
     publish({ ...previous, busy: true });
     const starred = retry ? previous.starred : !previous.starred;
     let revision = retry ? previous.revision : undefined;
@@ -69,15 +84,16 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
         revision = staged.revision;
       }
       publish({ starred, revision, busy: true });
-      const remote = isGmail ? gmail : alibaba;
       if (!remote || !navigator.onLine || !valid()) throw Error("mail_offline");
       const grant = isGmail
         ? await remote<{ connected: boolean; modify: boolean }>({ kind: "status", accountId: account }).then(r => r.connected && r.modify)
         : await remote<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId: account }).then(r => r.enabled && r.configured);
+      if (!valid()) throw Error("mail_unavailable");
       // Authorization may outlive the pending change. Re-read just before
       // retrying so a newer intent remains visible and requires its own click.
       if (retry) {
         const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
+        if (!valid()) throw Error("mail_unavailable");
         const latest = rows.find(item => key(account, item) === id);
         if (!latest) {
           setStates(items => {
@@ -92,20 +108,20 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
           return;
         }
       }
-      if (!grant || !valid() || !navigator.onLine) throw Error("mail_unavailable");
+      if (!grant || !navigator.onLine) throw Error("mail_unavailable");
       const receipt = await remote<MailManagementReceipt>(isGmail
         ? { kind: "modifyMessages", accountId: account, ids: [message.id],
             addLabels: starred ? ["STARRED"] : [], removeLabels: starred ? [] : ["STARRED"] }
         : { kind: "setStar", ...message, folder: row.folder, starred });
-      if (receipt.error || receipt.incomplete.length || receipt.unknown.length ||
+      if (!valid() || receipt.error || receipt.incomplete.length || receipt.unknown.length ||
         !receipt.completed.includes(isGmail ? message.id : message.uid)) throw Error("mail_unconfirmed");
       await local({ kind: "stars", account, action: { kind: "confirm", revision } });
       publish({ starred });
     } catch {
       publish(revision ? { starred, revision, failure: "sync" } : { ...previous, busy: false, failure: "local" });
     } finally {
-      writing.current.delete(id);
-      window.dispatchEvent(new CustomEvent("studio-mail-stars-updated", { detail: account }));
+      owner.writing.delete(id);
+      if (source.current === owner) window.dispatchEvent(new CustomEvent("studio-mail-stars-updated", { detail: account }));
     }
   }
 

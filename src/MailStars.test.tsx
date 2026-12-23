@@ -113,6 +113,70 @@ it("drops a retry already cleared elsewhere without writing or confirming again"
   expect(local.mock.calls.map(([request]) => request.action.kind)).toEqual(["list", "list"]);
 });
 
+it.each([false, true])("loads the replacement profile even with matching message IDs (late list: %s)", async late => {
+  const row = { id: "42", folder: "", epoch: 0, starred: true, revision: "old" };
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const old = vi.fn(async () => late ? pending : [row]);
+  const replacement = vi.fn().mockResolvedValue([]);
+  const stars = (local: Invoke) => <MailStars accounts={accounts} local={local}>
+    <MailStar subject="Same message" message={message} />
+  </MailStars>;
+  const app = render(stars(old as Invoke));
+  if (!late) await screen.findByText("Star not synced · Retry");
+  app.rerender(stars(replacement));
+  await act(async () => finish([row]));
+  expect(replacement).toHaveBeenCalledExactlyOnceWith({ kind: "stars", account: "g", action: { kind: "list" } });
+  expect(buttons("Star message")[0].disabled).toBe(false);
+  expect(screen.queryByText("Star not synced · Retry")).toBeNull();
+});
+
+it.each(["unmount", "replace local", "replace transport"])("stops a star write after %s during authorization", async action => {
+  let finish!: (grant: unknown) => void;
+  const remote = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const local = vi.fn(async ({ action }) => action.kind === "stage" ? { revision: "staged" } : []);
+  const stars = (store: Invoke, transport: Invoke) => <MailStars accounts={accounts} local={store} alibaba={transport}>
+    <MailStar message={imap} subject="Archive" />
+  </MailStars>;
+  const app = render(stars(local as Invoke, remote as Invoke));
+  await waitFor(() => expect(buttons("Star message")[0].disabled).toBe(false));
+  click("Star message");
+  await waitFor(() => expect(remote).toHaveBeenCalledOnce());
+  if (action === "unmount") app.unmount();
+  else if (action === "replace local") app.rerender(stars(vi.fn().mockResolvedValue([]), remote as Invoke));
+  else app.rerender(stars(local as Invoke, vi.fn()));
+  await act(async () => finish({ enabled: true, configured: true }));
+  expect(remote).toHaveBeenCalledOnce();
+  if (action === "replace transport") expect(screen.getByText("Star not synced · Retry")).toBeTruthy();
+});
+
+it("does not confirm or broadcast an old receipt into the replacement profile", async () => {
+  const updated = vi.fn();
+  window.addEventListener("studio-mail-stars-updated", updated);
+  try {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const remote = vi.fn(async ({ kind }) => kind === "status" ? { connected: true, modify: true } : pending);
+    const old = vi.fn(async ({ action }) => action.kind === "stage" ? { revision: "original" } : []);
+    const replacement = vi.fn().mockResolvedValue([]);
+    const stars = (local: Invoke) => <MailStars accounts={accounts} local={local} gmail={remote as Invoke}>
+      <MailStar subject="Shared" message={message} />
+    </MailStars>;
+    const app = render(stars(old as Invoke));
+    await waitFor(() => expect(buttons("Star message")[0].disabled).toBe(false));
+    click("Star message");
+    await waitFor(() => expect(remote).toHaveBeenCalledTimes(2));
+    app.rerender(stars(replacement));
+    await act(async () => finish({ completed: ["42"], incomplete: [], unknown: [] }));
+    expect(old.mock.calls.map(([r]) => r.action.kind)).toEqual(["list", "stage"]);
+    expect(replacement).toHaveBeenCalledOnce();
+    expect(buttons("Star message")[0].disabled).toBe(false);
+    expect(updated).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("studio-mail-stars-updated", updated);
+  }
+});
+
 it("does not send a write when the account disappears during authorization", async () => {
   let resolve!: (grant: object) => void;
   const remote = vi.fn(() => new Promise(done => { resolve = done; }));
