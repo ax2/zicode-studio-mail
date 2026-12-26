@@ -130,6 +130,16 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   padding-inline-start: var(--space-3);
 }
 .mail-inbox-back, .mail-inbox-directory .mail-directory-picker { display: none; }
+.mail-local .mail-body-wait {
+  font-size: var(--font-size-md);
+  font-weight: normal;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+.mail-inbox-frame:has(> .mail-body-wait) .mail-inbox-back { display: none; }
 .mail-directory-list, .mail-directory-list ul { list-style: none; padding: 0; }
 .mail-directory-list { margin: var(--space-2) 0; }
 .mail-directory-list ul {
