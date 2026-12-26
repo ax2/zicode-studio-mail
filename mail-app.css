@@ -211,6 +211,11 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-message-checkbox:focus-visible { outline: 2px solid var(--accent); }
 .mail-message-actions { flex-wrap: wrap; margin-block: var(--space-2); }
 .mail-local .mail-message-actions button { margin: 0; }
+.mail-draft-warning {
+  scroll-margin-block: var(--space-2);
+  border-inline-start: var(--space-1) solid var(--warning);
+  padding-inline-start: var(--space-2);
+}
 .mail-local .mail-message-actions select { inline-size: auto; max-inline-size: 100%; }
 .mail-message-header dl {
   display: grid;

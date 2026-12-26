@@ -1,5 +1,5 @@
 import { MailDraftActionButton } from "./MailActionIcon";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 
 const MAX_SELECTION = 50;
@@ -129,6 +129,14 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
     </select>
     {button(t("Move to Trash"), { kind: "trash" }, trash)}
   </section>;
+}
+
+export function MailDraftWarning({ message }: { message: string }) {
+  const warning = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    warning.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [message]);
+  return <p className="mail-draft-warning" role="alert" ref={warning}>{message}</p>;
 }
 
 export function MailDraftActions({ children, disabled, forward }: { children?: ReactNode; disabled?: boolean; forward: () => void }) {
