@@ -442,6 +442,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
     }
     const scopeCurrent = () => activeFolder.current === folder;
     void run(active => reconcileMailMutation(
+      uids,
       () => action.kind === "read" ? req<MailManagementReceipt | null>("setRead", { ...target, read: action.read })
         : action.kind === "trash" ? req<MailManagementReceipt | null>("trashMessages", target)
         : req<MailManagementReceipt | null>("moveMessages", { ...target, targetFolder: destination }),
@@ -461,8 +462,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
           setLocalBodyFailed(false);
         }
       },
-      receipt => {
-        if (action.kind !== "read" || !uids.every(uid => receipt.completed.includes(uid))) return false;
+      () => {
+        if (action.kind !== "read") return false;
         applyReadState(target.uidValidity, uids, !action.read);
         managementSelection.clear(uids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
@@ -569,7 +570,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
              </MailDraftActions>
         </article>}
       />
-    </fieldset>{error&&<p role="alert">{error}</p>}
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
     {embedded && authorization}
   </section>;
 }

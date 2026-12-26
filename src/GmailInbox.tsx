@@ -576,6 +576,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         removeLabels: action.kind === "move" ? [label] : action.kind === "archive" ? ["INBOX"] : action.read ? ["UNREAD"] : [],
       };
     void run("manage", active => reconcileMailMutation(
+      ids,
       () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
       () => readManagedPage("list"),
       () => readManagedPage("cachedPage"),
@@ -591,8 +592,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         setMessage(retained ?? null);
         if (!retained) setBody(null);
       },
-      receipt => {
-        if (action.kind !== "read" || !ids.every(key => receipt.completed.includes(key))) return false;
+      () => {
+        if (action.kind !== "read") return false;
         applyReadState(ids, !action.read);
         managementSelection.clear(ids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
@@ -750,8 +751,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}
       />
+      {!authorizationFailure && notice && <p role="status">{notice}</p>}
     </fieldset>
-    {!authorizationFailure&&notice&&<p role="status">{notice}</p>}
     {embedded && authorization}
   </section>
 }
