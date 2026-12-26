@@ -16,6 +16,7 @@ import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
+import { readDrafts } from "./mail-draft-list";
 import {MailDelivery} from "./MailDelivery";
 import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
@@ -156,9 +157,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
     if (!isCurrent()) return;
-    const result = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
+    const rows = id ? await readDrafts(invoke, id).catch(() => null) : [];
     if (!isCurrent()) return;
-    const rows = Array.isArray(result) ? result : null;
     if (rows === null && id === account) {
       if (!draftsUnavailable) throw Error("mail_storage");
       return;
@@ -179,7 +179,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if(mailBusy || draftsUnavailable || attachmentRefresh || !isCurrent() || !accounts.some(row=>row.id===id && (row.provider==="alibaba"||row.provider==="gmail")))return;
     await run(async()=>{
       if (!await discard(id !== account) || !isCurrent()) return;
-      const rows=id===account ? undefined : await invoke<Draft[]>({kind:"drafts",account:id});
+      const rows = id === account ? undefined : await readDrafts(invoke, id);
       if(!isCurrent())return;
       const draft=await create();
       if(!isCurrent())return;
@@ -218,7 +218,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         const rows = await nextSource.invoke<MailAccount[]>({ kind: "accounts" });
         if (source.current !== nextSource) return;
         const id = preferredAccount(rows);
-        const drafts = id ? await nextSource.invoke<Draft[]>({ kind: "drafts", account: id }).catch(() => null) : [];
+        const drafts = id ? await readDrafts(nextSource.invoke, id).catch(() => null) : [];
         if (source.current !== nextSource) return;
         for (const row of rows) {
           if (row.directory) nextSource.directories.set(row.id, row.directory);
@@ -442,9 +442,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       }
       setDraftState(draftState === "delete-unknown" ? "recovered" : "copied");
       // The original may have been edited or deleted. Never reoffer its stale revision.
-      const rows = await invoke<Draft[]>({ kind: "drafts", account }).catch(() => null);
+      const rows = await readDrafts(invoke, account).catch(() => null);
       if (!isCurrent()) return;
-      if (Array.isArray(rows)) {
+      if (rows !== null) {
         setDrafts([draft, ...rows.filter(item => item.id !== draft.id)]);
       } else {
         setDrafts(old => [draft, ...old.filter(item => item.id !== edit.id)]);
@@ -470,10 +470,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
     try {
-      const rows = await invoke<Draft[]>({kind:"drafts",account:target.account});
+      const rows = await readDrafts(invoke, target.account);
       if (!isCurrent()) return;
       const draft = rows.find(row => row.id === target.id);
-      if (draft && (!Number.isSafeInteger(draft.revision) || draft.revision < target.revision)) throw Error("mail_conflict");
+      if (draft && draft.revision < target.revision) throw Error("mail_conflict");
       setDrafts(rows);
       setEdit(draft ?? blank());
       setAttachmentRefresh(null);

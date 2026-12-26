@@ -136,10 +136,28 @@ it.each<[string, () => unknown]>([
   expect(gmail).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "send" }));
 });
 
-it("keeps the recovered text until reloading drafts returns a list", async () => {
+it("keeps the edited draft when a malformed row follows the selected row", async () => {
   setLocale("en");
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  const reload = vi.fn().mockReturnValueOnce(undefined).mockReturnValueOnce([newer]);
+  const reload = vi.fn().mockReturnValueOnce([newer, null]).mockReturnValueOnce([newer]);
+  const { invoke } = draftHost(vi.fn(), reload);
+  await click(stored.subject);
+  draftChange("Message body", text.body);
+  await click("Reload drafts");
+  expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: stored.subject, pressed: true })).toBeTruthy();
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  await click("Reload drafts");
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(invoke.mock.calls.map(([request]) => request.kind)).toEqual(["accounts", "drafts", "drafts", "drafts"]);
+});
+
+it.each([{ result: undefined }, { result: [newer, newer] }])("keeps recovery available until the draft list is valid (%#)", async ({ result }) => {
+  setLocale("en");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const reload = vi.fn().mockReturnValueOnce(result).mockReturnValueOnce([newer]);
   draftHost(vi.fn(), reload, () => undefined);
   await click(stored.subject);
   await click("Delete draft");
@@ -162,12 +180,13 @@ async function conflict() {
   await click("Save draft");
 }
 
-it.each(["edited", "removed", "unavailable"])("saves only local text after the original is %s", async state => {
+it.each(["edited", "removed", "unavailable", "malformed"])("saves only local text after the original is %s", async state => {
   setLocale("en");
   const save = vi.fn().mockImplementationOnce(refuseUpdate).mockReturnValue(copy);
   const { invoke, gmail } = draftHost(save, () => {
     if (state === "unavailable") throw Error("mail_storage");
     const updated = { ...copy, body: "More recent text" };
+    if (state === "malformed") return [updated, null];
     return state === "edited" ? [updated, newer] : [updated];
   });
   await conflict();
@@ -197,7 +216,7 @@ it.each(["edited", "removed", "unavailable"])("saves only local text after the o
   } else {
     expect(screen.queryByRole("button", { name: newer.subject })).toBeNull();
   }
-  if (state === "unavailable") expect(screen.getByRole("alert").textContent).toMatch(/copy was saved/i);
+  if (state === "unavailable" || state === "malformed") expect(screen.getByRole("alert").textContent).toMatch(/copy was saved/i);
   else expect(screen.queryByRole("alert")).toBeNull();
 });
 
