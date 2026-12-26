@@ -1,4 +1,5 @@
-import { initialSignature, MailSignatureEditor, useSignatureEdit, type MailSignatures } from "./MailSignatureEditor";
+import { initialSignature, MailSignatureEditor } from "./MailSignatureEditor";
+import { useSignatureEdit } from "./mail-signature-edit";
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
@@ -31,7 +32,6 @@ type AlibabaAuthorization = { configured?: boolean; revision: number; readReject
 type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
-  mail_signature_conflict: "Signatures changed in another window. Reopen Mail before saving.",
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
   mail_attachment_too_large: "Attachments in one draft can total up to 16 MiB.",
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
@@ -98,7 +98,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account), directory = owner?.directory ?? defaultDirectory;
-  const signatures = useSignatureEdit(owner);
+  const signatures = useSignatureEdit(owner, invoke, run, saved => {
+    setAccounts(rows => rows.map(row => row.id === account ? { ...row, signatures: saved } : row));
+  });
   const unsaved = dirty || signatures.changed;
   const changeDirectory = useCallback((change: MailDirectoryChange, clearedGeneration?: number | null, id = account) => {
     const binding = source.current;
@@ -145,7 +147,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (id !== account) {
       setPasswordOwner("");
       setMailActivity(null);
-      signatures.setEdit(null);
+      signatures.reset();
     }
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? { ...blank(), body: initialSignature(accounts.find(row => row.id === id), "newMessage") });
@@ -193,7 +195,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setView("mail");
     setPane("inbox");
     setAccounts([]);
-    signatures.setEdit(null);
+    signatures.reset();
     setAccount("");
     setDrafts([]);
     setEdit(blank());
@@ -317,16 +319,6 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         : "Discard unsaved signature changes?"));
     }
     return !dirty || window.confirm(t("Discard unsaved draft changes?"));
-  }
-  function saveSignatures(value: MailSignatures) {
-    void run(async isCurrent => {
-      const result = await invoke<{ revision: number }>({ kind: "writeSignatures", account, ...value });
-      if (!isCurrent()) return;
-      if (result?.revision !== value.revision + 1) throw Error("mail_storage");
-      signatures.setEdit(null);
-      setAccounts(rows => rows.map(row => row.id === account
-        ? { ...row, signatures: { ...value, revision: result.revision } } : row));
-    });
   }
   function startNewDraft() {
     if (draftBlocked || mailBusy) return;
@@ -681,7 +673,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
     </fieldset>}
     {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
-    {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} onSave={saveSignatures} />}
+    {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} />}
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
     <div className="mail-list">{!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
     <button className="ui-button" type="button" ref={reloadDraftButton} onClick={()=>void run(async isCurrent=>{
