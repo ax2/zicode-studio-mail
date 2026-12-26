@@ -65,6 +65,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const refreshRetries = useMemo<MailboxRetries>(() => new Map(), [invoke]);
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
+  const [searchRefresh, setSearchRefresh] = useState<HTMLSpanElement | null>(null);
   const [searchHasResult, setSearchHasResult] = useState(false);
   const focusPane = useRef<MailPane | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
@@ -619,13 +620,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
-      sharedSurface={searchInInbox ? searchTargets : undefined} onReadingChange={setSearchHasResult}/>}
+      sharedSurface={searchInInbox ? searchTargets && { ...searchTargets, refresh: searchRefresh } : undefined} onReadingChange={setSearchHasResult}/>}
     </MailPreviewActive.Provider>
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox && !searchActive}>
     <MailPreviewActive.Provider value={workspaceActive && view === "mail" && showInbox}>
     <MailSearchSurface.Provider value={searchInInbox ? {
       active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
+      setRefreshTarget: setSearchRefresh,
     } : null}>
     <MailboxRetryContext.Provider value={refreshRetries}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}

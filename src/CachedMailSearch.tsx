@@ -1,4 +1,5 @@
 import { MailStar } from "./MailStars";
+import { MailSearchRefresh } from "./MailSearchRefresh";
 import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
@@ -187,21 +188,27 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     readingRequest.current = null;
   }, []);
 
+  const abandonRefresh = useCallback(() => {
+    if (!refreshRetryInFlight.current) return;
+    refreshRetryInFlight.current = false;
+    ++searchGeneration.current;
+    receipts.current = null;
+    requestedOffset.current = displayedOffset.current;
+    setBusy(false);
+    setError(failedRefresh !== null);
+  }, [failedRefresh]);
+  useLayoutEffect(() => {
+    if (!active) abandonRefresh();
+  }, [active, abandonRefresh]);
   useEffect(() => {
     // Mail keeps its view mounted when switching applications.
-    function abandonRetry(event: Event) {
+    function onSwitch(event: Event) {
       const { pluginId } = (event as CustomEvent<{ pluginId: string }>).detail;
-      if (pluginId === "com.zicode.mail" || !refreshRetryInFlight.current) return;
-      refreshRetryInFlight.current = false;
-      ++searchGeneration.current;
-      receipts.current = null;
-      requestedOffset.current = displayedOffset.current;
-      setBusy(false);
-      setError(true);
+      if (pluginId !== "com.zicode.mail") abandonRefresh();
     }
-    document.addEventListener("zicode:active-plugin-changed", abandonRetry);
-    return () => document.removeEventListener("zicode:active-plugin-changed", abandonRetry);
-  }, []);
+    document.addEventListener("zicode:active-plugin-changed", onSwitch);
+    return () => document.removeEventListener("zicode:active-plugin-changed", onSwitch);
+  }, [abandonRefresh]);
 
   const closeReading = useCallback((account?: string) => {
     if (account && readingRequest.current?.hit.account !== account) return;
@@ -325,7 +332,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       }
       const selected = readingRequest.current?.hit;
       const changedPage = nextOffset !== displayedOffset.current;
-      const selectedWasRemoved = selected && updatedAccounts.current.has(selected.account) &&
+      const selectedWasRemoved = selected && (refreshRetryInFlight.current || updatedAccounts.current.has(selected.account)) &&
         !results.items.some(hit => isSameMessage(hit, selected));
       if (!background || changedPage || selectedWasRemoved) closeReading();
       updatedAccounts.current.clear();
@@ -365,6 +372,11 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     if (selectedAccount) updatedAccounts.current.add(selectedAccount);
     void search(offset, true);
   }, [active, search]);
+  function refreshResults(button: HTMLButtonElement) {
+    const start = displayedOffset.current;
+    if (!active || searchBlocked || refreshRetryInFlight.current || start === null || requestedOffset.current !== start) return;
+    void search(start, true, button);
+  }
   function navigatePage(start: number, button: HTMLButtonElement) {
     if (searchBlocked || requestedOffset.current !== displayedOffset.current) return;
     void search(start, false, button);
@@ -567,7 +579,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     {splitPanes && <p className="mail-search-cache-scope" role={online ? undefined : "status"}>
       {t(online ? "Search covers mail saved on this device." : "Offline. Showing mail saved on this device.")}
     </p>}
-    {busy && <p role="status">{t("Searching messages…")}</p>}
+    {busy && !(page && sharedSurface?.refresh) && <p role="status">{t("Searching messages…")}</p>}
     {error && <p role="alert">{t("Could not access local mail data.")}</p>}
     {splitPanes && error && failedRefresh === null && !page && <button className="ui-button" type="button"
       aria-disabled={searchBlocked || undefined} onClick={() => {
@@ -671,6 +683,8 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
 
   if (!splitPanes) return <fieldset><legend>{t("Search cached inboxes")}</legend>{results}{reader}</fieldset>;
   if (sharedSurface !== undefined) return sharedSurface && <>
+    {sharedSurface.refresh && createPortal(<MailSearchRefresh available={active && Boolean(page)}
+      blocked={searchBlocked} busy={busy && Boolean(page)} onRefresh={refreshResults} />, sharedSurface.refresh)}
     {createPortal(results, sharedSurface.list)}
     {createPortal(reader ?? <p>{t("Choose a search result to read.")}</p>, sharedSurface.reader)}
   </>;
