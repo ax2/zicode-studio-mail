@@ -306,9 +306,13 @@ it.each([
   const cancellations = batch.mock.calls.filter(([request]) => request.kind === "cancel");
   expect(cancellations).toEqual(plan.batchId ? [[{ kind: "cancel", batchId: plan.batchId }]] : []);
   click("Review queued attachments (1)");
-  await screen.findByText("file (2).txt");
+  // The filename mounts before the effect opens the dialog.
+  const dialog = await screen.findByRole("dialog", { name: "Preview attachment filenames" });
+  expect(within(dialog).getByText("file (2).txt")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
-  click("Cancel");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: valid.batchId });
   expect(batch).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "commit" }));
   expect(download).not.toHaveBeenCalled();
 });
