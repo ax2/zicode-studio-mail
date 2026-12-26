@@ -10,7 +10,7 @@ export type DirectoryEntry = { id: string; name: string; delimiter?: string | nu
 export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
-export const MailDirectoryTarget = createContext<HTMLElement | null | undefined>(undefined);
+export const MailDirectoryContext = createContext<{ target: HTMLElement | null; showingFolder: boolean } | undefined>(undefined);
 
 function folderIcon(row: DirectoryEntry, provider: DirectoryProvider) {
   if (row.id === "INBOX") return "inbox";
@@ -104,6 +104,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   unreadCount?: number;
 }) {
   const baseId = useId();
+  const showingFolder = useContext(MailDirectoryContext)?.showingFolder ?? true;
   const unreadDescription = !inactive && unreadCount !== undefined
     ? t("{count} confirmed unread in loaded messages").replace("{count}", String(unreadCount)) : undefined;
   const collapsed = new Set(collapsedBranches);
@@ -163,7 +164,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             data-keep-function-area-open={inactive || undefined}
             aria-label={caption === row.name ? undefined : folderLabel(row)}
             aria-description={current === row.id ? unreadDescription : undefined}
-            aria-current={!inactive && current === row.id ? "page" : undefined}
+            aria-current={showingFolder && !inactive && current === row.id ? "page" : undefined}
             onClick={() => chooseFolder(row.id)}
           >
             <MailActionIcon kind={folderIcon(row, provider)} />
@@ -231,7 +232,7 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
   const compactBack = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<"reader" | "messages" | null>(null);
   const hasReader = Boolean(reader);
-  const target = useContext(MailDirectoryTarget);
+  const target = useContext(MailDirectoryContext)?.target;
   const search = useContext(MailSearchSurface);
   const setSearchTargets = search?.setTargets;
   const searchActive = search?.active === true;
