@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { Mail, type Invoke } from "./index";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function fixture() {
   setLocale("en");
@@ -72,6 +72,65 @@ it("previews the selected account only and honors a disabled reply or new signat
   expect(invoke.mock.calls.some(([q]) => q.kind==="send")).toBe(false);
 });
 
+async function editSignature() {
+  await screen.findByLabelText("Message body");
+  fireEvent.click(screen.getByText("Email signatures", { exact: false, selector: "summary" }));
+  await click("Edit signatures");
+  const input = screen.getByLabelText<HTMLTextAreaElement>("Reply signature");
+  fireEvent.change(input, { target: { value: "Unfinished" } });
+  return input;
+}
+
+function warnsBeforeLeaving() {
+  return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+}
+
+it("protects signatures on exit and account switch but keeps them across local draft changes", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const invoke = fixture();
+  const input = await editSignature();
+  expect(warnsBeforeLeaving()).toBe(true);
+  await click("Saved message");
+  await click("New draft");
+  expect(confirm).not.toHaveBeenCalled();
+  const account = screen.getByLabelText<HTMLSelectElement>("Mail account");
+  const switchToBeta = () => act(async () => { fireEvent.change(account, { target: { value: "beta" } }); });
+  await switchToBeta();
+  expect(confirm).toHaveBeenCalledWith("Discard unsaved signature changes?");
+  expect(account.value).toBe("alpha");
+  expect(input.value).toBe("Unfinished");
+  fireEvent.change(body(), { target: { value: "Keep draft" } });
+  await switchToBeta();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(confirm).toHaveBeenLastCalledWith("Discard unsaved draft and signature changes?");
+  expect(body().value).toBe("Keep draft");
+  confirm.mockReturnValue(true);
+  await switchToBeta();
+  expect(account.value).toBe("beta");
+  expect(warnsBeforeLeaving()).toBe(false);
+  expect(screen.queryByDisplayValue("Unfinished")).toBeNull();
+  expect(invoke.mock.calls.some(([q]) => q.kind === "writeSignatures" || q.kind === "save")).toBe(false);
+});
+
+it("keeps guarding a failed save until a signature is saved, reverted or cancelled", async () => {
+  const invoke = fixture();
+  const input = await editSignature();
+  fireEvent.change(input, { target: { value: "alpha reply" } });
+  expect(warnsBeforeLeaving()).toBe(false);
+  fireEvent.change(input, { target: { value: "Change" } });
+  await click("Cancel");
+  expect(warnsBeforeLeaving()).toBe(false);
+  await click("Edit signatures");
+  fireEvent.change(screen.getByLabelText("Reply signature"), { target: { value: "Try again" } });
+  invoke.mockRejectedValueOnce(Error("mail_storage"));
+  await click("Save signatures");
+  expect(warnsBeforeLeaving()).toBe(true);
+  expect(screen.getByDisplayValue("Try again")).toBeTruthy();
+  await click("Save signatures");
+  expect(warnsBeforeLeaving()).toBe(false);
+  expect(screen.getByRole("region", { name: "Signature preview" }).textContent).toContain("Try again");
+});
+
 it("selects the source signature on a cross-account reply and leaves the caret above it", async () => {
   const invoke = fixture();
   fireEvent.change(await screen.findByLabelText("Search scope"), {target:{value:""}});
@@ -80,7 +139,16 @@ it("selects the source signature on a cross-account reply and leaves the caret a
   fireEvent.click(await screen.findByRole("button",{name:/Supplier message/}));
   const reader=within(await screen.findByRole("article",{name:"Cached message"}));
   await reader.findByRole("button",{name:"Download message body"});
+  const input = await editSignature();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   await click("Reply to email");
+  expect(confirm).toHaveBeenCalledWith("Discard unsaved signature changes?");
+  expect(input.value).toBe("Unfinished");
+  expect(invoke.mock.calls.some(([q]) => q.kind === "replyDraft")).toBe(false);
+  await click("Reply to email");
+  expect(screen.queryByDisplayValue("Unfinished")).toBeNull();
+  // The newly inserted reply signature is itself an unsaved draft change.
+  expect(warnsBeforeLeaving()).toBe(true);
   await waitFor(()=>expect(document.activeElement).toBe(body()));
   expect(body().value).toBe("\n\n-- \nbeta reply");
   expect(body().selectionStart).toBe(0);

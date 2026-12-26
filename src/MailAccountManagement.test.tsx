@@ -240,6 +240,23 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   expect(accountRow(first).getByText("Mail authorization required")).toBeTruthy();
 });
 
+it("cancels account removal before disconnecting when a signature edit is kept", async () => {
+  const mail = fixture();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValue(false);
+  render(<Mail {...mail.props} />);
+  fireEvent.click(await screen.findByText("Email signatures", { exact: false, selector: "summary" }));
+  fireEvent.change(screen.getByLabelText("New message signature"), { target: { value: "Pending edit" } });
+  await manage();
+  const peer = accountRow(second);
+  openOptions(peer, "Disconnect or remove account");
+  await act(async () => { fireEvent.click(peer.getByRole("button", { name: "Remove account" })); });
+  expect(confirm).toHaveBeenLastCalledWith("Discard unsaved signature changes?");
+  expect(mail.connected.has("gmail-b")).toBe(true);
+  expect(mail.invoke.mock.calls.some(([request]) => request.kind === "removeAccount")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+  expect(screen.getByDisplayValue("Pending edit")).toBeTruthy();
+});
+
 it("keeps drafts and the account when removal cannot clear credentials, and allows a scoped retry", async () => {
   const mail = fixture();
   mail.drafts.set("gmail-b", []);
