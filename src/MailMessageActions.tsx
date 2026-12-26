@@ -1,9 +1,11 @@
+import { MailManagementFailure, requireMailConfirmation, type MailId, type MailManagementReceipt } from "./mail-management-receipt";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 
+export type { MailManagementReceipt } from "./mail-management-receipt";
+
 const MAX_SELECTION = 50;
-type MailId = string | number;
 type Destination = { id: string; name: string };
 export type MailManagementAction =
   | { kind: "read"; read: boolean }
@@ -11,22 +13,11 @@ export type MailManagementAction =
   | { kind: "archive" }
   | { kind: "trash" };
 
-export type MailManagementReceipt = {
-  completed: MailId[];
-  incomplete: MailId[];
-  unknown: MailId[];
-  error: string | null;
-};
-
-class MailManagementFailure extends Error {
-  constructor(readonly receipt: MailManagementReceipt) {
-    super(receipt.error ?? "mail_management_failed");
-  }
-}
-
 export function mailManagementError(error: unknown, describe: (reason: unknown) => string) {
-  const message = describe(error);
-  if (!(error instanceof MailManagementFailure)) return message;
+  if (!(error instanceof MailManagementFailure)) return describe(error);
+  const message = error.receipt?.error ? describe(error)
+    : t("The mail action could not be confirmed. Check the refreshed list before retrying.");
+  if (!error.receipt) return message;
   const { completed, incomplete, unknown } = error.receipt;
   const progress = t("Completed: {completed}; not completed: {incomplete}; unknown: {unknown}.")
     .replace("{completed}", String(completed.length))
@@ -142,19 +133,17 @@ export function MailDraftActions({ children, disabled, forward }: { children?: R
 // A failed batch may have changed only some UIDs. Read back without issuing
 // another mutation, and keep its error visible after applying the result.
 export async function reconcileMailMutation<T>(
+  ids: readonly MailId[],
   write: () => Promise<MailManagementReceipt | null>,
   readServer: () => Promise<T>,
   readCache: () => Promise<T>,
   isCurrent: () => boolean,
   apply: (data: T, server: boolean) => void,
-  applyConfirmed?: (receipt: MailManagementReceipt) => boolean,
+  applyConfirmed?: () => boolean,
 ) {
-  let receipt: MailManagementReceipt | null;
+  const requested = ids.slice();
   try {
-    receipt = await write();
-    if (receipt?.error || receipt?.incomplete.length || receipt?.unknown.length) {
-      throw new MailManagementFailure(receipt);
-    }
+    requireMailConfirmation(requested, await write());
   } catch (error) {
     if (isCurrent()) {
       const server = await readServer().then(value => ({ value }), () => null);
@@ -169,7 +158,7 @@ export async function reconcileMailMutation<T>(
     throw error;
   }
   if (!isCurrent()) return;
-  if (receipt && applyConfirmed?.(receipt)) return;
+  if (applyConfirmed?.()) return;
   const cached = await readCache();
   if (isCurrent()) apply(cached, false);
 }

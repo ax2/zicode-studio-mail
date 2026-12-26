@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { MessageRef } from "./MailAttachments";
-import type { MailManagementReceipt } from "./MailMessageActions";
+import { requireMailConfirmation, type MailManagementReceipt } from "./mail-management-receipt";
 import type { Invoke } from "./index";
 
 type Identity = { id: string; folder: string; epoch: number };
@@ -113,8 +113,8 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
         ? { kind: "modifyMessages", accountId: account, ids: [message.id],
             addLabels: starred ? ["STARRED"] : [], removeLabels: starred ? [] : ["STARRED"] }
         : { kind: "setStar", ...message, folder: row.folder, starred });
-      if (!valid() || receipt.error || receipt.incomplete.length || receipt.unknown.length ||
-        !receipt.completed.includes(isGmail ? message.id : message.uid)) throw Error("mail_unconfirmed");
+      if (!valid()) throw Error("mail_unconfirmed");
+      requireMailConfirmation([isGmail ? message.id : message.uid], receipt);
       await local({ kind: "stars", account, action: { kind: "confirm", revision } });
       publish({ starred });
     } catch {
