@@ -15,6 +15,7 @@ import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import type { SearchTargets } from "./MailListActions";
 import { useMailListFilters } from "./use-mail-list-filters";
+import { useSearchResultFocus } from "./use-search-result-focus";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
 
@@ -106,8 +107,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   }, [confirm]);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
+  const { queryInput, readingHeading, focusOnRemoval, openedResult, resultToRestore, resultProps, filterRef } =
+    useSearchResultFocus(Boolean(reading));
   const { visible, controls, hasFiles, reset: resetListFilters } = useMailListFilters(page?.items, "search", row =>
-    reading?.status === "ready" && reading.body.attachments?.length && isSameMessage(row, reading.hit) ? true : row.hasAttachment);
+    reading?.status === "ready" && reading.body.attachments?.length && isSameMessage(row, reading.hit) ? true : row.hasAttachment, filterRef);
   useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [replying, setReplying] = useState(false);
@@ -155,36 +158,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const requestedOffset = useRef<number | null>(null);
   const wasActive = useRef(active);
   const displayedOffset = useRef<number | null>(null);
-  const queryInput = useRef<HTMLInputElement>(null);
   const refreshRetry = useRef<HTMLButtonElement>(null);
   const refreshRetryInFlight = useRef(false);
-  const firstResult = useRef<HTMLButtonElement>(null);
   const pendingPageControl = useRef<HTMLButtonElement | null>(null);
-  const focusOnRemoval = useRef<Element | null>(null);
   const readingArticle = useRef<HTMLElement>(null);
-  const readingHeading = useRef<HTMLHeadingElement>(null);
-  const resultToRestore = useRef<{ button?: HTMLButtonElement } | null>(null);
-  const openedResult = useRef<{button: HTMLButtonElement; focusPending: boolean} | null>(null);
-  useLayoutEffect(() => {
-    const previous = focusOnRemoval.current;
-    focusOnRemoval.current = null;
-    if (!previous || previous.isConnected) return;
-    const owner = previous.ownerDocument;
-    if (owner.activeElement !== owner.body) return;
-    (firstResult.current ?? queryInput.current)?.focus();
-  });
-  useLayoutEffect(() => {
-    const restore = resultToRestore.current;
-    if (reading || !restore) return;
-    resultToRestore.current = null;
-    (restore.button?.isConnected ? restore.button : queryInput.current)?.focus();
-  }, [reading]);
-  useLayoutEffect(() => {
-    const result = openedResult.current;
-    if (!reading || !result?.focusPending) return;
-    result.focusPending = false;
-    if (result.button.ownerDocument.activeElement === result.button) readingHeading.current?.focus();
-  }, [reading]);
   useEffect(() => () => {
     ++searchGeneration.current;
     readingRequest.current = null;
@@ -588,7 +565,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     {page && <>
       {controls}
       <ul className="mail-inbox-list">{visible.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
-        <button ref={index === 0 ? firstResult : undefined} className="ui-button" type="button" aria-pressed={Boolean(reading && isSameMessage(reading.hit, hit))}
+        <button className="ui-button" type="button" {...resultProps(index, Boolean(reading && isSameMessage(reading.hit, hit)))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
           <small className="mail-message-list-meta">
             <span translate="no">{hit.sender} · {hit.address}{hit.folder && <> · {hit.folder === "INBOX" ? t("Inbox") : hit.folder}</>}</span>

@@ -1,10 +1,11 @@
-import { useCallback, useState } from "react";
+import { type Ref, useCallback, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 
 type List = "search" | [account: string, folder: string];
 
 export function useMailListFilters<T extends { unread?: boolean }>(
   rows: T[] = [], list: List, attachmentFlag: (row: T) => boolean | undefined,
+  activeFilter?: Ref<HTMLInputElement>,
 ) {
   const search = list === "search";
   const key = JSON.stringify(list);
@@ -18,27 +19,30 @@ export function useMailListFilters<T extends { unread?: boolean }>(
   const visible = unread || attachments ? rows.filter(row =>
     (!unread || row.unread === true) && (!attachments || hasFiles(row))
   ) : rows;
-  const showUnread = !search && (unread || rows.some(row => typeof row.unread === "boolean"));
+  const showUnread = unread || rows.some(row => typeof row.unread === "boolean");
   const showFiles = attachments || rows.some(row => typeof attachmentFlag(row) === "boolean");
+  const showCount = rows.length > 0 && (attachments || (search && unread));
   const controls = <>
     {(showUnread || showFiles) && <div className="mail-list-filters">
       {showUnread && <label>
-        <input type="checkbox" checked={unread}
+        <input type="checkbox" ref={unread ? activeFilter : undefined} checked={unread}
           onChange={event => setSelected({ key, unread: event.target.checked, attachments })} />
-        {t("Unread only")}
+        {t(search ? "Unread on this page" : "Unread only")}
       </label>}
       {showFiles && <label>
-        <input type="checkbox" checked={attachments}
+        <input type="checkbox" ref={attachments && !unread ? activeFilter : undefined} checked={attachments}
           onChange={event => setSelected({ key, unread, attachments: event.target.checked })} />
         {t(search ? "With attachments on this page" : "With attachments")}
       </label>}
-      {attachments && <span role="status">{t(search ? "Showing {shown} of {total}" : "{shown} of {total} loaded")
+      {showCount && <span role="status">{t(search ? "Showing {shown} of {total}" : "{shown} of {total} loaded")
         .replace("{shown}", String(visible.length)).replace("{total}", String(rows.length))}</span>}
     </div>}
-    {attachments && !visible.length && rows.length > 0 && <p>{t(search
-      ? "No known attachments on this page. Uncheck the filter to see the full page."
-      : "No loaded messages match. Clear the filters to see all loaded mail.")}</p>}
-    {!visible.length && (!attachments || !rows.length) && <p role={search || unread ? "status" : undefined}>
+    {showCount && !visible.length && <p>{t(!search
+      ? "No loaded messages match. Clear the filters to see all loaded mail."
+      : unread && attachments ? "No unread messages with attachments on this page. Clear the filters to see all."
+      : unread ? "No known unread messages on this page. Uncheck the filter to see all."
+      : "No known attachments on this page. Uncheck the filter to see the full page.")}</p>}
+    {!visible.length && !showCount && <p role={search || unread ? "status" : undefined}>
       {t(search ? "No matching cached messages." : unread ? "No known unread messages loaded." : "No messages on this page.")}
     </p>}
   </>;
