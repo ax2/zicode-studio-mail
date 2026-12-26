@@ -10,8 +10,8 @@
 .mail-signature-editor summary span, .mail-signature-editor p { color: var(--text-secondary); }
 .mail-signature-editor p { margin-block: var(--space-2); }
 .mail-signature-fields { display: flex; gap: var(--space-3); flex-wrap: wrap; }
-.mail-signature-fields > * { flex: 1 1 45%; min-inline-size: min(100%, 28ch); }
-.mail-signature-fields pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--space-1); padding: var(--space-2); background: var(--accent-subtle); }
+.mail-local .mail-signature-fields > * { flex: 1 1 45%; min-inline-size: min(100%, calc(4 * var(--control-height-md))); }
+.mail-signature-fields pre { max-block-size: calc(4 * var(--control-height-md)); overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--space-1); padding: var(--space-2); background: var(--accent-subtle); }
 .mail-attachment-reminder {
   display: flex;
   align-items: center;
