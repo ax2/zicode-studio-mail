@@ -24,7 +24,7 @@ const local: Invoke = native ? async request => {
   return result.data;
 } : memoryMail();
 
-const app = setupMailApp(withSamples(local), provider(false), provider(true),
+const app = setupMailApp(withSamples(local), provider(false, local), provider(true, local),
   undefined, undefined, undefined, { isolated: true });
 app.renderNavigation(document.getElementById("directory")!);
 app.renderContent(document.getElementById("app")!);

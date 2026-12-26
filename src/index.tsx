@@ -1,4 +1,5 @@
-import { initialSignature, MailSignatureEditor, useSignatureEdit, type MailSignatures } from "./MailSignatureEditor";
+import { initialSignature, MailSignatureEditor } from "./MailSignatureEditor";
+import { useSignatureEdit } from "./mail-signature-edit";
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
@@ -15,6 +16,7 @@ import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import {MailDelivery} from "./MailDelivery";
+import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
@@ -31,7 +33,6 @@ type AlibabaAuthorization = { configured?: boolean; revision: number; readReject
 type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
-  mail_signature_conflict: "Signatures changed in another window. Reopen Mail before saving.",
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
   mail_attachment_too_large: "Attachments in one draft can total up to 16 MiB.",
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
@@ -98,7 +99,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account), directory = owner?.directory ?? defaultDirectory;
-  const signatures = useSignatureEdit(owner);
+  const signatures = useSignatureEdit(owner, invoke, run, saved => {
+    setAccounts(rows => rows.map(row => row.id === account ? { ...row, signatures: saved } : row));
+  });
   const unsaved = dirty || signatures.changed;
   const changeDirectory = useCallback((change: MailDirectoryChange, clearedGeneration?: number | null, id = account) => {
     const binding = source.current;
@@ -145,7 +148,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (id !== account) {
       setPasswordOwner("");
       setMailActivity(null);
-      signatures.setEdit(null);
+      signatures.reset();
     }
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? { ...blank(), body: initialSignature(accounts.find(row => row.id === id), "newMessage") });
@@ -193,7 +196,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setView("mail");
     setPane("inbox");
     setAccounts([]);
-    signatures.setEdit(null);
+    signatures.reset();
     setAccount("");
     setDrafts([]);
     setEdit(blank());
@@ -318,16 +321,6 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     }
     return !dirty || window.confirm(t("Discard unsaved draft changes?"));
   }
-  function saveSignatures(value: MailSignatures) {
-    void run(async isCurrent => {
-      const result = await invoke<{ revision: number }>({ kind: "writeSignatures", account, ...value });
-      if (!isCurrent()) return;
-      if (result?.revision !== value.revision + 1) throw Error("mail_storage");
-      signatures.setEdit(null);
-      setAccounts(rows => rows.map(row => row.id === account
-        ? { ...row, signatures: { ...value, revision: result.revision } } : row));
-    });
-  }
   function startNewDraft() {
     if (draftBlocked || mailBusy) return;
     void run(async isCurrent => {
@@ -409,7 +402,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   function selectDraft(draft: Draft) {
     void run(async isCurrent => {
-      if (!await discard() || !isCurrent()) return;
+      const accepted = await discard();
+      if (!isCurrent()) return;
+      if (inWorkspace && pane === "drafts") focusPane.current = "drafts";
+      if (!accepted) return;
       if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
       setDraftState("clean");
@@ -681,14 +677,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
     </fieldset>}
     {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
-    {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} onSave={saveSignatures} />}
+    {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} />}
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
-    <div className="mail-list">{!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
+    <MailDraftList key={drafts.length ? "drafts-" + account : "no-drafts"} drafts={drafts} selected={edit.id} disabled={recoveringAttachments} onSelect={selectDraft}>
+    {!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
     <button className="ui-button" type="button" ref={reloadDraftButton} onClick={()=>void run(async isCurrent=>{
       if (attachmentRefresh) await readDraftAttachments(attachmentRefresh, isCurrent);
       else if(await discard()) await load(account,isCurrent,edit.id);
     })}>{t(attachmentRefresh ? "Reload draft attachments" : "Reload drafts")}</button>
-    {drafts.map(d=><button className="ui-button" key={d.id} type="button" disabled={recoveringAttachments} aria-pressed={edit.id===d.id} onClick={()=>selectDraft(d)}>{d.subject||d.recipient||t("Untitled draft")}</button>)}</div>
+    </MailDraftList>
     {attachmentRefresh&&<p role="alert">{t(attachmentRefresh.receiptError
       ? "Could not confirm the attachment change. Reload the draft attachments to continue."
       : "Attachment change saved. Reload the draft attachments to continue.")}</p>}

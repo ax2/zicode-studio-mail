@@ -2,7 +2,7 @@ import type { InlineMailImage } from "./mail-body-images";
 import { mailError } from "./AlibabaInbox";
 import { gmailError } from "./GmailInbox";
 import type { Attachment, MessageRef } from "./MailAttachments";
-import type { Draft, Invoke } from "./index";
+import type { Invoke } from "./index";
 
 export type SearchMailBody = {
   text: string | null;
@@ -13,12 +13,11 @@ export type SearchMailBody = {
 };
 
 type SearchMessage = { account: string; provider: string; id: string; epoch: number | null; folder?: string | null };
-type SearchBodyAccess = {
+export type SearchBodyAccess = {
   invoke: Invoke;
   message: MessageRef;
   canReadRemotely(): Promise<boolean>;
   read(download: boolean): Promise<SearchMailBody | null>;
-  replyDraft?(): Promise<Draft>;
   error(reason: unknown): string;
 };
 
@@ -31,7 +30,6 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
         const grant = await gmail<{ connected: boolean; read?: boolean }>({ kind: "status", accountId: hit.account });
         return Boolean(grant?.connected && grant.read);
       },
-      replyDraft: () => gmail<Draft>({ kind: "replyDraft", ...message }),
       async read(download) {
         const body = await gmail<(Omit<SearchMailBody, "text"> & { plainText: string | null }) | null>({
           kind: download ? "read" : "cachedBody", ...message,
@@ -50,7 +48,6 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
       const status = await alibaba<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId: hit.account });
       return Boolean(status?.enabled && status.configured);
     },
-    replyDraft: () => alibaba<Draft>({ kind: "replyDraft", ...message }),
     async read(download) {
       try {
         return await alibaba<SearchMailBody>({ kind: download ? "read" : "cachedBody", ...message });

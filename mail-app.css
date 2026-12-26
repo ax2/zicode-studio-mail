@@ -3,15 +3,15 @@
 .mail-local label{display:grid;gap:var(--space-1);margin:var(--space-1) 0;min-width:0}
 .mail-local input,.mail-local textarea,.mail-local select{box-sizing:border-box;width:100%;min-width:0;color:inherit;}
 .mail-local button{margin:var(--space-1);max-width:100%;overflow-wrap:anywhere}
-.mail-local form,.mail-list{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:end}
-.mail-local form label{flex:1 1 12rem}.mail-list{max-height:12rem;overflow:auto}
+.mail-local form{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:end}
+.mail-local form label{flex:1 1 12rem}
 .mail-signature-editor { padding-block: var(--space-2); }
 .mail-signature-editor summary { cursor: pointer; }
 .mail-signature-editor summary span, .mail-signature-editor p { color: var(--text-secondary); }
 .mail-signature-editor p { margin-block: var(--space-2); }
 .mail-signature-fields { display: flex; gap: var(--space-3); flex-wrap: wrap; }
-.mail-signature-fields > * { flex: 1 1 45%; min-inline-size: min(100%, 28ch); }
-.mail-signature-fields pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--space-1); padding: var(--space-2); background: var(--accent-subtle); }
+.mail-local .mail-signature-fields > * { flex: 1 1 45%; min-inline-size: min(100%, calc(4 * var(--control-height-md))); }
+.mail-signature-fields pre { max-block-size: calc(4 * var(--control-height-md)); overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: var(--space-1); padding: var(--space-2); background: var(--accent-subtle); }
 .mail-attachment-reminder {
   display: flex;
   align-items: center;
