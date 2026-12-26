@@ -122,6 +122,8 @@ export default {
   "View name": "视图名称",
   "This folder is not in the local directory. Refresh the directory to use this view.": "本机目录中没有该文件夹或标签，请先刷新目录。",
   "Delete only the view? Messages will be kept.": "确认仅删除这个视图？邮件将保留。",
+  "This view changed in another window. Review its current name and filters before trying again.": "这个视图已在其他窗口更改。请核对最新名称和筛选条件后再操作。",
+  "This view no longer exists. The list has been refreshed.": "这个视图已不存在，列表已刷新。",
   "A view with that name already exists.": "已有同名视图，请更换名称。",
   "Could not update saved searches. Reopen the panel to retry.": "无法更新快捷视图，请重新打开面板后重试。",
   "Search scope": "搜索范围",
