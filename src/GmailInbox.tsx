@@ -69,6 +69,7 @@ export function gmailError(e: unknown): string {
     case "gmail_page_expired":return t("This mail page expired. Refresh from the server to continue.");
     case "gmail_rate_limited":return t("Google has limited requests. Try again later.");
     case "gmail_network":return t("Could not connect to the mail server. Your local data is unchanged.");
+    case "mail_storage":
     case "gmail_storage":return t("Could not access local mail data.");
     default:return t("Mail operation failed. Check the account and try again.");
   }
