@@ -3,12 +3,13 @@ import { useMailActionFocus } from "./use-mail-action-focus";
 import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 
-export type SearchTargets = { list: HTMLElement; reader: HTMLElement };
+export type SearchTargets = { list: HTMLElement; reader: HTMLElement; refresh?: HTMLElement | null };
 export const MailSearchSurface = createContext<{
   active: boolean;
   hasResult: boolean;
   toggle: () => void;
   setTargets: (targets: SearchTargets | null) => void;
+  setRefreshTarget?: (node: HTMLSpanElement | null) => void;
 } | null>(null);
 
 function observeConnection(update: () => void) {
@@ -30,18 +31,20 @@ export function MailListActions({ name, refresh, refreshing, cached, refreshRef 
   const refreshLabel = t(online ? "Refresh from server" : "Refresh saved messages");
   const searchLabel = t(search?.active ? "Close mail search" : "Search");
   return <div className="ui-toolbar mail-list-actions">
-    <h3 translate="no">{name}</h3>
+    <h3 translate="no">{search?.active ? t("Search results") : name}</h3>
     {search && <button className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
       onFocus={onFocus} onBlur={onBlur}
       aria-label={searchLabel} title={searchLabel} aria-expanded={search.active} onClick={search.toggle}>
       <MailActionIcon kind={search.active ? "close" : "search"} />
     </button>}
-    <button ref={refreshRef} className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
-      onFocus={onFocus} onBlur={onBlur}
-      aria-label={refreshLabel} title={refreshing ? t("Refreshing mail…") : refreshLabel}
-      aria-busy={refreshing} disabled={refreshing || (online && cached)} onClick={event => refresh(event.currentTarget)}>
-      <MailActionIcon kind="refresh" />
-    </button>
-    {refreshing && <span role="status">{t("Refreshing mail…")}</span>}
+    {search?.active ? <span className="ui-toolbar" ref={search.setRefreshTarget} /> : <>
+      <button ref={refreshRef} className="ui-icon-button ui-icon-button--sm ui-icon-button--ghost" type="button"
+        onFocus={onFocus} onBlur={onBlur}
+        aria-label={refreshLabel} title={refreshing ? t("Refreshing mail…") : refreshLabel}
+        aria-busy={refreshing} disabled={refreshing || (online && cached)} onClick={event => refresh(event.currentTarget)}>
+        <MailActionIcon kind="refresh" />
+      </button>
+      {refreshing && <span role="status">{t("Refreshing mail…")}</span>}
+    </>}
   </div>;
 }

@@ -10,6 +10,8 @@ export default {
   "Preview unavailable for this format.": "此格式暂不支持预览。",
   "Could not preview this attachment. You can still save it.": "无法预览此附件，仍可另存。",
   "Close mail search": "关闭邮件搜索",
+  "Refresh cached results": "刷新本地搜索结果",
+  "Refreshing cached results…": "正在刷新本地搜索结果…",
   "Refreshing mail…": "正在刷新邮件…",
   "Refresh saved messages": "刷新已保存的邮件",
   "Resize mailbox directory": "调整邮箱目录宽度",
