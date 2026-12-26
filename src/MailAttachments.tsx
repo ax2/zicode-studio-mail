@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 import { useMailAttachmentBatch } from "./MailAttachmentBatch";
+import { attachmentPositions, positionSuffix } from "./mail-attachment-names";
 
 export const MailPreviewActive = createContext(true);
 
@@ -111,6 +112,8 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     returnFocus.current = null;
   }, [previewItem]);
   if (!invoke || !items?.length) return null;
+  const positions = attachmentPositions(items);
+  const previewSuffix = previewItem ? positionSuffix(positions.get(previewItem)) : "";
   function dismissPreview() {
     pending.current?.();
     pending.current = null;
@@ -198,9 +201,11 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
     <ul>
     {items.map(item => {
       const selection = item.selection;
+      const position = positions.get(item);
+      const suffix = positionSuffix(position);
       const queued = batch?.items.some(entry => entry.selection === selection);
       return <li key={item.id}>
-        <span className="mail-attachment-name"><bdi translate="no">{item.name}</bdi>
+        <span className="mail-attachment-name"><bdi translate="no">{item.name}</bdi>{suffix}
           <small> {item.size.toLocaleString()} B{!previewSample && "uid" in message && <> ({t("transfer size")})</>}</small>
         </span>
         {item.size > 1024 * 1024 ? <small>{t("Attachment exceeds the preview limit.")}</small>
@@ -208,16 +213,16 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
             !(navigator.platform.startsWith("Win") && /\.pdf$/i.test(item.name)) ? <small>{t("Preview unavailable for this format.")}</small>
           : item.selection && <button className="ui-button" type="button"
             disabled={(!previewSample && !canDownload) || stale || visiblePreview?.item.id === item.id}
-            aria-label={`${t("Preview attachment")} ${item.name}`}
+            aria-label={`${t("Preview attachment")} ${item.name}${suffix}`}
             onClick={event => void openPreview(item, event.currentTarget)}>{t("Preview attachment")}</button>}
         {!previewSample && <button className="ui-button" type="button" aria-disabled={busy || stale || !canDownload || undefined}
-          aria-describedby={canDownload ? undefined : connectionHint} aria-label={`${t("Download attachment")} ${item.name}`}
+          aria-describedby={canDownload ? undefined : connectionHint} aria-label={`${t("Download attachment")} ${item.name}${suffix}`}
           onClick={() => void save(item)}>{t("Download attachment")}</button>}
         {!previewSample && batch && selection && <button className="ui-button ui-button--ghost" type="button"
           aria-pressed={queued}
           disabled={batch.busy || (!queued && (stale || !canDownload || batch.items.length >= batch.limit))}
-          aria-label={`${t(queued ? "Remove attachment from queue" : "Queue attachment")} ${item.name}`}
-          onClick={() => batch.toggle({ name: item.name, part: item.id, selection, message, invoke,
+          aria-label={`${t(queued ? "Remove attachment from queue" : "Queue attachment")} ${item.name}${suffix}`}
+          onClick={() => batch.toggle({ name: item.name, position, part: item.id, selection, message, invoke,
             description: messageTitle || ("uid" in message ? String(message.uid) : message.id) })}>
           {t(queued ? "Remove attachment from queue" : "Queue attachment")}
         </button>}
@@ -231,12 +236,12 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
       event.stopPropagation();
       dismissPreview();
     }}>
-    <strong translate="no">{visiblePreview.item.name}</strong>
+    <strong translate="no"><bdi>{visiblePreview.item.name}</bdi>{previewSuffix}</strong>
     <button type="button" ref={closeButton} className="ui-button" onClick={dismissPreview}>{t("Close preview")}</button>
     {visiblePreview.error ? <p role="alert">{visiblePreview.error}</p>
       : visiblePreview.content?.kind === "text" ? <pre translate="no">{visiblePreview.content.text}</pre>
-      : visiblePreview.content?.kind === "pdf" ? <PdfPreview {...visiblePreview.content} name={visiblePreview.item.name} />
-      : visiblePreview.content?.kind === "image" ? <PreviewImage alt={visiblePreview.item.name} png={visiblePreview.content.png} />
+      : visiblePreview.content?.kind === "pdf" ? <PdfPreview {...visiblePreview.content} name={visiblePreview.item.name + previewSuffix} />
+      : visiblePreview.content?.kind === "image" ? <PreviewImage alt={visiblePreview.item.name + previewSuffix} png={visiblePreview.content.png} />
       : <p role="status">{t("Loading attachment preview…")}</p>}
   </section>}
   {status?.context === context.current && <p role="status">{status.text}</p>}</section>;

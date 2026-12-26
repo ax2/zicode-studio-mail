@@ -1,6 +1,7 @@
 export default {
   "Back to attachments": "返回附件",
   "Preview attachment": "预览附件",
+  "{index} of {total}": "同名 {index}/{total}",
   "Offline samples are available for preview only.": "离线样例附件仅供预览。",
   "This sample attachment is unavailable.": "该样例附件不可用。",
   "Partial preview. Download the attachment to read all pages.": "仅预览部分页面，下载附件可查看全文。",

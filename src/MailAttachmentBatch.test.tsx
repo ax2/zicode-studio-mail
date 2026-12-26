@@ -326,12 +326,14 @@ it("excludes skipped items when approval expires before the first download", asy
     <MailAttachments message={{ accountId: "gmail", id: "message" }} invoke={download}
       items={[a, b].map((selection, id) => ({ id, name: "invoice.pdf", size: 32, selection }))} />
   </MailAttachmentBatch>);
-  for (const button of screen.getAllByRole("button", { name: "Queue attachment invoice.pdf" })) fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: "Queue attachment invoice.pdf · 1 of 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Queue attachment invoice.pdf · 2 of 2" }));
   fireEvent.click(screen.getByText("Review queued attachments (2)"));
-  fireEvent.click((await screen.findAllByRole("checkbox"))[0]);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Skip attachment invoice.pdf · 1 of 2" }));
   fireEvent.click(screen.getByText("Save selected attachments"));
   fireEvent.click(await screen.findByText("Choose destination again"));
   await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(1));
+  expect(screen.getByRole("checkbox", { name: "Skip attachment invoice.pdf · 2 of 2" })).toBeTruthy();
   expect(batch).toHaveBeenCalledWith({ kind: "prepare", items: [{ name: "invoice.pdf", selection: b }] });
   fireEvent.click(screen.getByText("Cancel"));
   expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: "new" });

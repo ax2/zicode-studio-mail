@@ -3,10 +3,12 @@ import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import type { Invoke } from "./index";
 import type { MessageRef } from "./MailAttachments";
+import { type AttachmentPosition, positionSuffix } from "./mail-attachment-names";
 
 const LIMIT = 20;
 type Item = {
   name: string;
+  position?: AttachmentPosition;
   selection: string;
   part: number;
   message: MessageRef;
@@ -221,14 +223,17 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
         {review.plan.rows.map((plan, index) => {
           const item = review.items[index];
           const row = review.rows[index];
+          const suffix = positionSuffix(item.position);
+          const actionLabel = (action: string) => suffix ? `${action} ${item.name}${suffix}` : undefined;
           return <li key={item.selection}>
             <p><strong translate="no">{item.description}</strong>{" · "}
-              <span translate="no">{item.name}</span>{" → "}
+              <bdi translate="no">{item.name}</bdi>{suffix}{" → "}
               <strong translate="no">{plan.fileName}</strong>
               {plan.conflict && <>{" "}<span className="ui-badge">{t("Name conflict")}</span></>}
             </p>
             {!review.committed ? <label>
               <input type="checkbox" checked={row.status === "skipped"} disabled={busy}
+                aria-label={actionLabel(t("Skip attachment"))}
                 onChange={event => {
                   const status = event.currentTarget.checked ? "skipped" : "pending";
                   setReview(current => current && { ...current, rows: current.rows.map((entry, i) => i === index ? { status } : entry) });
@@ -239,6 +244,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
                 : row.status === "failed" ? row.error : t("Saving attachment…")}
             </p>}
             {row.status === "failed" && <button className="ui-button ui-button--ghost" type="button" disabled={busy}
+              aria-label={actionLabel(t("Remove attachment from queue"))}
               onClick={event => discardFailed(index, event.currentTarget)}>{t("Remove attachment from queue")}</button>}
           </li>;
         })}
