@@ -377,6 +377,8 @@ export default {
   "Clear": "清除",
   "Matching drafts · {matches} / {total}": "找到 {matches} 封草稿，共 {total} 封",
   "No matching drafts.": "没有匹配的草稿。",
+  "The draft you’re editing is outside the search results.": "正在编辑的草稿不在搜索结果中。",
+  "Show current draft": "显示当前草稿",
   "Could not load this account’s saved drafts.": "无法载入此账号已保存的草稿。",
   "Reload draft attachments": "重新载入草稿附件",
   "Recipient": "收件人",

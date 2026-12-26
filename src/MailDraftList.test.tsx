@@ -90,6 +90,62 @@ it("keeps composing and unsaved text intact until the user switches drafts", asy
   expect(confirm).toHaveBeenCalledTimes(2);
 });
 
+it.each(["第一章", "no results"])("reveals the current draft without opening it again after searching for %s", async term => {
+  const { list, input, change, local } = await setup();
+  const current = () => list.getByRole("button", { name: "校对", description: second.recipient });
+  const reveal = () => list.queryByRole("button", { name: "Show current draft" });
+  const message = "The draft you’re editing is outside the search results.";
+  change(term);
+  expect(reveal()).toBeNull();
+  change("");
+  await act(async () => { fireEvent.click(current()); });
+  const body = list.getByRole<HTMLTextAreaElement>("textbox", { name: "Message body" });
+  fireEvent.change(body, { target: { value: "In progress" } });
+  body.setSelectionRange(1, 5);
+  body.scrollTop = 120;
+  const before = local.mock.calls.length;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  change("第二章");
+  expect(reveal()).toBeNull();
+  input.focus();
+  change(term);
+  expect(input.value).toBe(term);
+  expect(document.activeElement).toBe(input);
+  expect(list.getByRole("status").textContent).toContain(message);
+  const action = list.getByRole("button", { name: "Show current draft", description: message });
+  action.focus();
+  fireEvent.click(action);
+  expect(input.value).toBe("");
+  expect(current().getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(current());
+  expect(reveal()).toBeNull();
+  expect(list.queryByText(message)).toBeNull();
+  expect(body.value).toBe("In progress");
+  expect([body.selectionStart, body.selectionEnd, body.scrollTop]).toEqual([1, 5, 120]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(local.mock.calls).toHaveLength(before);
+  change(term);
+  fireEvent.click(list.getByRole("button", { name: "Clear draft search" }));
+  expect(document.activeElement).toBe(input);
+  expect(reveal()).toBeNull();
+});
+
+it("drops a hidden selection notice on a new draft or account change", async () => {
+  const { change, list } = await setup();
+  const reveal = () => list.queryByRole("button", { name: "Show current draft" });
+  await act(async () => { fireEvent.click(list.getByRole("button", { name: other.subject })); });
+  change("第二章");
+  expect(reveal()).toBeTruthy();
+  await act(async () => { fireEvent.click(list.getByRole("button", { name: "New draft" })); });
+  expect(reveal()).toBeNull();
+  await act(async () => { fireEvent.click(list.getByRole("button", { name: "校对" })); });
+  change("第一章");
+  expect(reveal()).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: "Mail account" }), { target: { value: "b" } });
+  await screen.findByRole("button", { name: other.subject });
+  expect(screen.queryByRole("button", { name: "Show current draft" })).toBeNull();
+});
+
 it("clears queries on account and source replacement even when account IDs repeat", async () => {
   const { view, change } = await setup();
   const search = () => screen.findByRole<HTMLInputElement>("searchbox", { name: "Search local drafts" });
@@ -115,7 +171,9 @@ it("searches the next saved revision and handles blank subjects and missing reci
   expect(list.getByRole("button", { name: "Offline" })).toBeTruthy();
   fireEvent.click(list.getByRole("button", { name: "Save draft" }));
   await list.findByText("No matching drafts.");
+  expect(list.getByRole("button", { name: "Show current draft" })).toBeTruthy();
   change("updated");
+  expect(list.queryByRole("button", { name: "Show current draft" })).toBeNull();
   expect(list.getByRole("button", { name: other.subject }).getAttribute("aria-pressed")).toBe("true");
   const next = host([{ ...first, subject: "" }, { ...other, subject: "", recipient: "" }]);
   view.rerender(<Mail isolated invoke={next as Invoke} />);
