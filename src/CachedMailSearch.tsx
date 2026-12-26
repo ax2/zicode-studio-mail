@@ -5,10 +5,10 @@ import { SearchReadAction } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
 import { useSearchDraft } from "./use-search-draft";
 import { needsInlineImages } from "./mail-body-images";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@zicode/studio-sdk";
-import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
+import { MailAttachments, MailAttachmentReturn, MailSamplePreview } from "./MailAttachments";
 import type { CreateMailReply } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
@@ -124,7 +124,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
   const [failedReadAccess, setFailedReadAccess] = useState<{ owner: ReadingRequest; attempt: number } | null>(null);
   const [readAccessAttempt, setReadAccessAttempt] = useState(0);
-  const needsRemoteAccess = reading?.status === "missing" || Boolean(reading?.status === "ready" && reading.body.attachments?.length) || Boolean(draftError?.refresh);
+  const previewSample = useContext(MailSamplePreview);
+  const needsRemoteAccess = reading?.status === "missing" || Boolean(draftError?.refresh) ||
+    Boolean(!previewSample && reading?.status === "ready" && reading.body.attachments?.length);
   const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
     !observedReadAccess.has(readingOwner.hit.account));
   useEffect(() => {
