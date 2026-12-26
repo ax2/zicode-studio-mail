@@ -108,6 +108,7 @@ export default {
   "Search cached inboxes": "搜索已缓存的收件箱",
   "Filters and saved searches": "筛选与快捷视图",
   "Filter by sender": "发件人包含",
+  "Edit dates": "修改日期",
   "From date": "起始日期",
   "Through date": "截止日期",
   "The end date cannot be earlier than the start date.": "截止日期不能早于起始日期。",

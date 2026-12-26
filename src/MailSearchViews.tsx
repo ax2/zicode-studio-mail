@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 
@@ -33,6 +33,10 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
   const { sender, start, end, folder } = filters;
   const active = Boolean(sender.trim() || start || end);
   const invalid = Boolean(start && end && start > end);
+  const dateErrorId = useId();
+  const dateError = invalid && <span role="alert" id={dateErrorId}>
+    {t("The end date cannot be earlier than the start date.")}
+  </span>;
   const folderMissing = Boolean(view?.filters.folder && view.filters.folder !== "INBOX" &&
     !folders.some(item => item.id === view.filters.folder));
 
@@ -63,24 +67,36 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
     setMode(mode);
   }
 
+  function openFilters() {
+    if (!busy) {
+      edit();
+      setViews([]);
+      setSelected("");
+      void request("list");
+    }
+    setOpen(true);
+  }
+
   return <div className="mail-search-views">
     <button type="button" className="ui-button ui-button--sm" ref={toggle} aria-expanded={open}
-      onClick={() => {
-        if (!open && !busy) { edit(); setViews([]); setSelected(""); void request("list"); }
-        setOpen(!open);
-      }}>{t("Filters and saved searches")}</button>
+      onClick={() => open ? setOpen(false) : openFilters()}>{t("Filters and saved searches")}</button>
     {!open && active && <small translate="no">{[sender.trim(),
       start && `${t("From date")} ${start}`, end && `${t("Through date")} ${end}`].filter(Boolean).join(" · ")}</small>}
+    {!open && invalid && <div className="mail-date-error">
+      {dateError}
+      <button type="button" className="ui-button ui-button--sm" onClick={openFilters}>{t("Edit dates")}</button>
+    </div>}
     {open && <div className="mail-view-editor">
       <div className="mail-search-filters">
         <label>{t("Filter by sender")}<input className="ui-input" maxLength={128} value={sender}
           onChange={event => onEdit({ sender: event.target.value, start, end })} /></label>
         <label>{t("From date")}<input className="ui-input" type="date" value={start}
           onChange={event => onEdit({ sender, start: event.target.value, end })} /></label>
-        <label>{t("Through date")}<input className="ui-input" type="date" value={end}
+        <label>{t("Through date")}<input className="ui-input" type="date" value={end} autoFocus={invalid}
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? dateErrorId : undefined}
           onChange={event => onEdit({ sender, start, end: event.target.value })} /></label>
       </div>
-      {invalid && <span role="alert">{t("The end date cannot be earlier than the start date.")}</span>}
+      {dateError}
       <small>{t("Only sender, folder and dates are saved on this device. Keywords are excluded.")}</small>
       <div className="mail-view-actions">
         <button className="ui-button ui-button--sm" type="button" disabled={busy || Boolean(mode) || invalid || !(active || folder)}

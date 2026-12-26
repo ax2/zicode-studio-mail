@@ -140,6 +140,40 @@ it("never replays a removed account's view against another account or all mail",
   expect(screen.queryByText("Filters and saved searches")).toBeNull();
 });
 
+it("explains a disabled search when filters are collapsed and returns focus to the invalid date", async () => {
+  const invoke = vi.fn().mockResolvedValue({ views: [] });
+  render(<CachedMailSearch {...props} invoke={invoke} />);
+  await screen.findByText("Archive");
+  const toggle = "Filters and saved searches";
+  const search = screen.getByRole<HTMLButtonElement>("button", { name: "Search" });
+  click(toggle);
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("From date", filters.end);
+  expect(search.disabled).toBe(false);
+  change("Through date", filters.start);
+  const end = screen.getByLabelText("Through date");
+  expect(end.getAttribute("aria-invalid")).toBe("true");
+  expect(end.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+  click(toggle);
+  expect(screen.getByRole("alert").textContent).toContain("The end date cannot be earlier");
+  expect(search.disabled).toBe(true);
+  fireEvent.submit(search.form!);
+  expect(invoke).toHaveBeenCalledOnce();
+  click("Edit dates");
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByLabelText("Through date"));
+  change("Through date", filters.end);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("Through date").hasAttribute("aria-invalid")).toBe(false);
+  expect(search.disabled).toBe(false);
+  change("Through date", filters.start);
+  click(toggle);
+  click("Clear search");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Edit dates")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByLabelText("Search cached mail"));
+});
+
 it("does not widen a missing folder to the whole account and rejects reversed dates", async () => {
   const invoke = vi.fn().mockResolvedValue({ views: [view] });
   render(<CachedMailSearch {...props} current={second.id} invoke={invoke} />);

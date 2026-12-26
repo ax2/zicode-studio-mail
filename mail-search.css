@@ -44,6 +44,23 @@
   margin-inline-start: var(--space-1);
 }
 
+.mail-search-views > small {
+  display: block;
+  margin-block-start: var(--space-1);
+}
+
+.mail-date-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.mail-search-views [role="alert"] {
+  color: var(--warning);
+}
+
 .mail-view-editor {
   display: grid;
   gap: var(--space-2);
