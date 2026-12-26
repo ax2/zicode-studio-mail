@@ -179,7 +179,16 @@
 .mail-draft-query { flex: 1 1 var(--sidebar-width); min-inline-size: 0; }
 .mail-draft-tools .ui-button { flex: none; margin: 0; }
 .mail-draft-query input::-webkit-search-cancel-button { display: none; }
+.mail-draft-status,
+.mail-draft-status [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
 .mail-draft-status { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.mail-draft-status [role="status"] span + span { color: var(--text-primary); }
+.mail-draft-status .ui-button { margin: 0; }
 .mail-draft-results {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--sidebar-width)), 1fr));
