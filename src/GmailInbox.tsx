@@ -105,6 +105,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   const manageOptions = {
     scope: managementSelection.scope,
     confirmingTrash: managementSelection.confirmingTrash,
+    sample: { message: (messageId: string) => ({ accountId: id, id: messageId }), clear: managementSelection.clear },
     disabled: grant.modify !== true,
     archive: label === "INBOX",
     trash: label !== "TRASH",
@@ -721,7 +722,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
-             <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
+             <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
             {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}

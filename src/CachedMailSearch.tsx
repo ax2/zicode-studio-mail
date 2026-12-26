@@ -594,7 +594,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
               return next;
             })}
             markRead={markRead} cancelAutoRead={autoRead.cancel}
-            describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
+            describe={readingAccess.error} unread={selectedHit.unread} blocked={!active || searchBlocked}
             onConfirmed={unread => confirm.current?.(selectedHit, unread)}
             onUncertain={() => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: selectedHit.account }))} />}
       </div>

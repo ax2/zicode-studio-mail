@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
@@ -26,12 +26,38 @@ export function useSearchReadChange(listener: Listener) {
   }, [target, listener]);
 }
 
-export function SearchReadAction({ message, invoke, describe, unread, blocked, writing, onWriting, onConfirmed, onUncertain, markRead, cancelAutoRead }: {
+export type SampleReadControl = ComponentType<{
+  messages: MessageRef[];
+  unread?: boolean;
+  blocked: boolean;
+  onSaved: (unread: boolean) => void;
+}>;
+export const MailSampleRead = createContext<SampleReadControl | undefined>(undefined);
+
+export function useSampleRead() {
+  const Control = useContext(MailSampleRead);
+  const target = useContext(Inbox)?.target;
+  return { Control, target };
+}
+
+type ReadActionProps = {
   writing: boolean; onWriting: (writing: boolean) => void;
   markRead: RefObject<((signal: AbortSignal) => void) | null>; cancelAutoRead: () => void;
   message: MessageRef; invoke: Invoke; describe: (reason: unknown) => string;
   unread: boolean; blocked: boolean; onConfirmed: (unread: boolean) => void; onUncertain: () => void;
-}) {
+};
+
+export function SearchReadAction(props: ReadActionProps) {
+  const { Control, target } = useSampleRead();
+  if (!Control) return <ProviderReadAction {...props} />;
+  return <Control messages={[props.message]} unread={props.unread} blocked={props.blocked}
+    onSaved={unread => {
+      target?.current?.(props.message, unread);
+      props.onConfirmed(unread);
+    }} />;
+}
+
+function ProviderReadAction({ message, invoke, describe, unread, blocked, writing, onWriting, onConfirmed, onUncertain, markRead, cancelAutoRead }: ReadActionProps) {
   const [checking, setChecking] = useState(false);
   const pending = checking || writing;
   const [error, setError] = useState("");

@@ -18,7 +18,7 @@ import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
-import { SearchReadSync } from "./SearchReadAction";
+import { MailSampleRead, SearchReadSync, type SampleReadControl } from "./SearchReadAction";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
 import { MailAttachmentBatch } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
@@ -720,7 +720,7 @@ function MailLayoutControls({ layout, onChange }: {
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
   batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
-  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview } = {}) {
+  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl } = {}) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
@@ -729,8 +729,10 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
     const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated}/>;
     const workspace = batch?.workspace();
     const content = workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail;
-    root?.render(options.isolated === true && options.previewSampleText
-      ? <MailSamplePreview.Provider value={options.previewSampleText}>{content}</MailSamplePreview.Provider> : content);
+    const preview = options.isolated === true && options.previewSampleText
+      ? <MailSamplePreview.Provider value={options.previewSampleText}>{content}</MailSamplePreview.Provider> : content;
+    root?.render(options.isolated === true && options.sampleRead
+      ? <MailSampleRead.Provider value={options.sampleRead}>{preview}</MailSampleRead.Provider> : preview);
   }
   return {
     renderNavigation(el:HTMLElement){

@@ -2,6 +2,7 @@ import type { Draft, Invoke } from "../src";
 import type { MailAccount } from "../src/MailAccountManagement";
 import type { SearchFilters } from "../src/MailSearchViews";
 import { accounts, type PendingStar } from "./fixtures";
+import { memoryReadFlags } from "./sample-read";
 
 type View = { id: string; name: string; filters: SearchFilters };
 type ViewAction = { kind: "list" } | { kind: "save"; name: string; filters: SearchFilters }
@@ -39,6 +40,7 @@ export function memoryMail(): Invoke {
   const rows: MailAccount[] = structuredClone(accounts);
   const drafts = new Map<string, Draft[]>();
   const stars = new Map<string, PendingStar[]>();
+  const readFlags = memoryReadFlags();
   const views = new Map<string, View[]>();
   const preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
   const panes = { directory: 272, layout: "columns", columns: 39, rows: 44 };
@@ -69,6 +71,7 @@ export function memoryMail(): Invoke {
         views.set(account, saved);
         return result;
       }
+      case "sampleRead": return readFlags(account, r.action as Parameters<typeof readFlags>[1]);
       case "stars": {
         const action = r.action as { kind: "list" } | ({ kind: "stage" } & Omit<PendingStar, "revision">);
         const pending = stars.get(account) ?? [];
