@@ -2,6 +2,7 @@ import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
+import { useAutomaticBodyDownload } from "./mail-body-download";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -524,6 +525,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     if (operation.current || (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
     autoRead.begin(m.unread);
     setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
+    const mayDownload = mode === "open" ? autoDownload.begin() : undefined;
     const target = { accountId: id, id: m.id };
     void run("read", async isCurrent => {
       if (mode !== "download") {
@@ -533,7 +535,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           if (isCurrent()) setLocalBodyFailed(true);
           return { body: null, fresh: false };
         }
-        const canRefresh = mode !== "cache" && autoDownloadMessageBody && canAutoReadBody && navigator.onLine && isCurrent();
+        const canRefresh = mayDownload?.() && isCurrent();
         if (cached) {
           if (!canRefresh || !needsInlineImages(cached)) return { body: cached, fresh: false };
           // Older cached HTML may reference MIME parts that were never collected.
@@ -607,7 +609,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
-  const canAutoReadBody = (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true;
+  const autoDownload = useAutomaticBodyDownload(autoDownloadMessageBody &&
+    (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true);
   const prefetch = body && message && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
     ? nextMessage(page?.items, message, (a, b) => a.id === b.id) : undefined;
   useMailBodyPrefetch(prefetch && JSON.stringify([id, label, prefetch.id]), async current => {
@@ -680,7 +683,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     </div>}
     <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}>
       <MailInboxLayout
-        onLeaveReader={autoRead.cancel}
+        onLeaveReader={() => { autoRead.cancel(); autoDownload.cancel(); }}
         layout={readingLayout}
         directoryKey={label}
         header={<MailListActions name={label === "INBOX" ? t("Inbox") : labels.find(item => item.id === label)?.name ?? label}
