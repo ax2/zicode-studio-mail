@@ -1,0 +1,36 @@
+import { useId, useLayoutEffect, useRef } from "react";
+import { t } from "@zicode/studio-sdk";
+
+export type DraftState = "clean" | "dirty" | "conflict" | "delete-unknown" | "copied" | "recovered";
+
+export function isDraftConflict(reason: unknown) {
+  return String(reason).replace(/^Error:\s*/, "") === "mail_conflict";
+}
+
+export function needsDraftCopy(state: DraftState) {
+  return state === "conflict" || state === "delete-unknown";
+}
+
+export function MailDraftRecovery({ state, hasError, onCopy }: {
+  state: DraftState;
+  hasError: boolean;
+  onCopy: () => void;
+}) {
+  const warningId = useId();
+  const copy = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = copy.current;
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+  }, [state]);
+
+  if (needsDraftCopy(state)) return <>
+    <p role="alert" id={warningId}>{t(state === "delete-unknown"
+      ? "Could not confirm whether the draft was deleted. Reload drafts to check, or save the recipient, subject and message in a new draft without attachments or reply links."
+      : "This draft was changed or deleted elsewhere. You can save the recipient, subject and message in a new draft without attachments or reply links.")}</p>
+    <button className="ui-button" type="button" ref={copy} aria-describedby={warningId} onClick={onCopy}>{t("Save as a new draft")}</button>
+  </>;
+  if (hasError || (state !== "copied" && state !== "recovered")) return null;
+  return <p role="status">{t(state === "recovered"
+    ? "Saved as a new draft."
+    : "Saved as a new draft. The original was left unchanged.")}</p>;
+}
