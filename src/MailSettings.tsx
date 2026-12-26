@@ -12,25 +12,29 @@ type Preferences = {
 };
 const defaults: Preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
 
+const preferenceKeys = Object.keys(defaults) as (keyof Preferences)[];
+
 type Snapshot = {
   transport: Invoke;
   loadAttempt: number;
   value: Preferences | null;
-  phase: "ready" | "load-error" | "saving" | "saved" | "save-error";
+  phase: "ready" | "load-error" | "saving" | "saved" | "merged" | "save-error";
 };
 
 function preferenceValue(response: Partial<Preferences>, legacyRead = false): Preferences {
-  const autoDownloadMessageBody = response?.autoDownloadMessageBody;
-  const pageSize = response?.pageSize ?? (legacyRead ? defaults.pageSize : undefined);
-  const showMessageSnippet = response?.showMessageSnippet ?? (legacyRead ? defaults.showMessageSnippet : undefined);
-  if (typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
-      pageSize === undefined || !pageSizes.includes(pageSize)) throw Error("mail_invalid");
-  return { autoMarkRead: response.autoMarkRead === true, autoDownloadMessageBody, pageSize, showMessageSnippet };
+  // A legacy read may omit newer fields. Explicit null or invalid values are never defaults.
+  const fallback = legacyRead ? defaults : undefined;
+  const { autoDownloadMessageBody, autoMarkRead = fallback?.autoMarkRead,
+    pageSize = fallback?.pageSize, showMessageSnippet = fallback?.showMessageSnippet } = response ?? {};
+  if (typeof autoMarkRead !== "boolean" || typeof autoDownloadMessageBody !== "boolean" ||
+      typeof showMessageSnippet !== "boolean" || pageSize === undefined || !pageSizes.includes(pageSize)) {
+    throw Error("mail_invalid");
+  }
+  return { autoMarkRead, autoDownloadMessageBody, pageSize, showMessageSnippet };
 }
 
 function samePreferences(a: Preferences, b: Preferences | null) {
-  return a.autoDownloadMessageBody === b?.autoDownloadMessageBody &&
-    a.pageSize === b.pageSize && a.showMessageSnippet === b.showMessageSnippet && a.autoMarkRead === b.autoMarkRead;
+  return b !== null && preferenceKeys.every(key => a[key] === b[key]);
 }
 
 export function useMailPreferences(transport?: Invoke) {
@@ -55,12 +59,17 @@ export function useMailPreferences(transport?: Invoke) {
   const state = snapshot?.transport === transport && snapshot?.loadAttempt === loadAttempt ? snapshot : null;
   async function save(value: Preferences): Promise<boolean> {
     if (!transport || !state || state.value === null || state.phase === "saving") return false;
+    // The host merges omitted fields with the latest values in the profile.
+    const changed = preferenceKeys.filter(key => value[key] !== state.value?.[key]);
+    if (!changed.length) return true;
+    const patch = Object.fromEntries(changed.map(key => [key, value[key]]));
     const pending: Snapshot = { ...state, phase: "saving" };
     setSnapshot(pending);
     try {
-      const stored = preferenceValue(await transport({ kind: "writePreferences", ...value }));
-      if (!samePreferences(stored, value)) throw Error("mail_invalid");
-      setSnapshot(previous => previous === pending ? { ...pending, value: stored, phase: "saved" } : previous);
+      const stored = preferenceValue(await transport({ kind: "writePreferences", ...patch }));
+      if (changed.some(key => stored[key] !== value[key])) throw Error("mail_invalid");
+      const phase = samePreferences(stored, value) ? "saved" : "merged";
+      setSnapshot(previous => previous === pending ? { ...pending, value: stored, phase } : previous);
       return true;
     } catch {
       setSnapshot(previous => previous === pending ? { ...pending, phase: "save-error" } : previous);
@@ -76,7 +85,7 @@ export function useMailPreferences(transport?: Invoke) {
     inbox: {
       autoDownloadMessageBody: !transport || state?.value?.autoDownloadMessageBody === true,
       pageSize: state?.value?.pageSize ?? defaults.pageSize,
-      showMessageSnippet: state?.value?.showMessageSnippet ?? defaults.showMessageSnippet,
+      showMessageSnippet: !transport || state?.value?.showMessageSnippet === true,
     },
     retry: () => {
       if (!transport || state?.phase !== "load-error") return;
@@ -99,7 +108,9 @@ export function MailSettings({ preferences, folderRefresh }: {
   const canRestore = value !== null && !samePreferences(defaults, value) && !saving;
   const status = preferences.phase === "loading" ? "Loading mail settings…" :
     saving ? "Saving mail settings…" : feedback ||
-      (dirty ? "Unsaved mail settings." : preferences.phase === "saved" ? "Mail settings saved." : "");
+      (dirty ? "Unsaved mail settings." :
+        preferences.phase === "merged" ? "Mail settings saved. Changes from another window were kept." :
+          preferences.phase === "saved" ? "Mail settings saved." : "");
 
   function edit(next: Preferences | null, message = "") {
     setDraft(next);
@@ -109,7 +120,7 @@ export function MailSettings({ preferences, folderRefresh }: {
   return (
     <>
       {preferences.phase === "load-error" && <>
-        <p role="alert">{t("Could not load mail settings. You can still download individual messages.")}</p>
+        <p role="alert">{t("Could not load mail settings. Message snippets are hidden. You can still download individual messages.")}</p>
         <button className="ui-button ui-button--secondary" type="button" onClick={preferences.retry}>{t("Retry")}</button>
       </>}
       {value !== null && (

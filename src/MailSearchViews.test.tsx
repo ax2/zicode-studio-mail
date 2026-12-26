@@ -19,8 +19,10 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   const invoke = vi.fn().mockResolvedValueOnce({ views: [] })
     .mockResolvedValueOnce({ views: [view], selected: view.id })
     .mockResolvedValueOnce({ views: [view] })
+    .mockResolvedValueOnce({ views: [view] })
     .mockResolvedValueOnce({ views: [{ ...view, name: "Receipts" }], selected: view.id })
     .mockResolvedValueOnce({ items: [], more: false })
+    .mockResolvedValueOnce({ views: [{ ...view, name: "Receipts" }] })
     .mockResolvedValueOnce({ views: [{ ...view, name: "Receipts" }] })
     .mockResolvedValueOnce({ views: [] });
   const { unmount } = render(<CachedMailSearch {...props} invoke={invoke} />);
@@ -66,7 +68,7 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   expect(prompt?.textContent).not.toContain(view.name);
   click("Confirm deletion");
   await waitFor(() => expect(screen.queryByText("Receipts")).toBeNull());
-  expect(invoke).toHaveBeenCalledTimes(7);
+  expect(invoke).toHaveBeenCalledTimes(9);
   expect(invoke).toHaveBeenLastCalledWith({ kind: "searchViews", account: first.id,
     action: { kind: "delete", id: view.id } });
   expect(screen.getByText("No matching cached messages.")).toBeTruthy();

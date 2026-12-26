@@ -1,12 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
+import { requestViews, type ViewAction, type ViewList } from "./mail-view-changes";
 
 export const emptyFilters = { sender: "", start: "", end: "" };
 export type SearchFilters = typeof emptyFilters & { folder: string };
-type View = { id: string; name: string; filters: SearchFilters };
-type Receipt = { views: View[]; selected: string | null };
 type Mode = "save" | "rename" | "delete";
+const viewErrors = {
+  changed: "This view changed in another window. Review its current name and filters before trying again.",
+  missing: "This view no longer exists. The list has been refreshed.",
+  duplicate: "A view with that name already exists.",
+  failed: "Could not update saved searches. Reopen the panel to retry.",
+};
 
 function SavedFilters({ filters, folderName, gmail }: {
   filters: SearchFilters;
@@ -40,17 +45,29 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   blocked: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [views, setViews] = useState<View[]>([]);
+  const [saved, setSaved] = useState<ViewList>({ views: [] });
+  const { views } = saved;
+  const pending = useRef<symbol | null>(null);
   const [selected, setSelected] = useState("");
   const [mode, setMode] = useState<Mode>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<keyof typeof viewErrors>();
+  const errorId = useId();
+  const selector = useRef<HTMLSelectElement>(null);
   const [name, setName] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    if (mode === "save" || mode === "rename") nameField.current?.focus();
-  }, [mode]);
+    setOpen(false);
+    setBusy(false);
+    return () => { pending.current = null; };
+  }, [account, invoke]);
+  useLayoutEffect(() => {
+    if (busy) return;
+    const target = mode === "save" || mode === "rename" ? nameField.current :
+      error === "changed" || error === "missing" ? selector.current ?? toggle.current : null;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
+  }, [mode, busy, error]);
   const view = views.find(item => item.id === selected);
   const { sender, start, end, folder } = filters;
   const active = Boolean(sender.trim() || start || end);
@@ -64,36 +81,51 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const deletePrompt = useId();
 
   async function request(kind: Mode | "list") {
-    if (busy) return;
-    const action = kind === "list" ? { kind } : kind === "save"
+    if (pending.current) return;
+    const key = Symbol();
+    pending.current = key;
+    const isCurrent = () => pending.current === key;
+    const action: ViewAction = kind === "list" ? { kind } : kind === "save"
       ? { kind, name: name.trim(), filters: { sender: sender.trim(), start, end, folder } }
       : kind === "rename" ? { kind, name: name.trim(), id: selected } : { kind, id: selected };
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
-      const result = await invoke<Receipt>({ kind: "searchViews", account, action });
-      setViews(result.views);
+      const response = await requestViews(invoke, account, saved, action, isCurrent);
+      if (!isCurrent() || !response) return;
+      const { result, conflict } = response;
+      setSaved(result);
+      if (conflict) {
+        const latest = result.views.find(item => item.id === selected);
+        setSelected(latest?.id ?? "");
+        setMode(latest && kind === "rename" ? "rename" : undefined);
+        setError(latest ? "changed" : "missing");
+        return;
+      }
       setSelected(result.selected ?? "");
       setMode(undefined);
       if (kind !== "list") toggle.current?.focus();
     } catch (cause) {
-      setError(t(String(cause).includes("mail_view_duplicate")
-        ? "A view with that name already exists." : "Could not update saved searches. Reopen the panel to retry."));
+      if (!isCurrent()) return;
+      setError(String(cause).includes("mail_view_duplicate") ? "duplicate" : "failed");
     } finally {
-      setBusy(false);
+      if (isCurrent()) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
 
   function edit(mode?: Mode) {
     setName(mode === "rename" ? view?.name ?? "" : "");
-    setError("");
+    setError(undefined);
     setMode(mode);
   }
 
   function openFilters() {
     if (!busy) {
       edit();
-      setViews([]);
+      setSaved({ views: [] });
       setSelected("");
       void request("list");
     }
@@ -125,7 +157,8 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
         <button className="ui-button ui-button--sm" type="button" disabled={busy || Boolean(mode) || invalid || !(active || folder)}
           onClick={() => edit("save")}>{t("Save as view")}</button>
         {views.length > 0 && <>
-          <select aria-label={t("Saved searches")} className="ui-select" value={selected} disabled={busy || Boolean(mode)}
+          <select ref={selector} aria-label={t("Saved searches")} className="ui-select" value={selected} disabled={busy || Boolean(mode)}
+            aria-describedby={error && !mode ? errorId : undefined}
             onChange={event => { edit(); setSelected(event.target.value); }}>
             <option value="">{t("Saved searches")}</option>
             {views.map(item => <option key={item.id} value={item.id} translate="no">{item.name}</option>)}
@@ -148,7 +181,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
           <strong><bdi translate="no">{view?.name}</bdi></strong> · {t("Delete only the view? Messages will be kept.")}
         </small> :
           <label>{t("View name")}<input className="ui-input" ref={nameField} value={name} maxLength={64} disabled={busy}
-            onChange={event => setName(event.target.value)}
+            aria-describedby={error ? errorId : undefined} onChange={event => setName(event.target.value)}
             onKeyDown={event => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -162,7 +195,10 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
         <button type="button" className="ui-button ui-button--sm" disabled={busy} onClick={() => { edit(); toggle.current?.focus(); }}>{t("Cancel")}</button>
       </div>}
       {busy && <small role="status">{t("Loading…")}</small>}
-      {error && <small role="alert">{error}</small>}
+      {error && <small role="alert" id={errorId}>
+        {error === "changed" && view && <><strong><bdi translate="no">{view.name}</bdi></strong> · </>}
+        {t(viewErrors[error])}
+      </small>}
     </div>}
   </div>;
 }
