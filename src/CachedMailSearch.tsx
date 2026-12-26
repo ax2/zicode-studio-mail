@@ -11,6 +11,7 @@ import { t } from "@zicode/studio-sdk";
 import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
 import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
 import { MailBody } from "./MailBody";
+import { MailDraftWarning } from "./MailMessageActions";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import type { SearchTargets } from "./MailListActions";
@@ -660,7 +661,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       {onReply && readingAccess?.replyDraft && (reading.status === "ready" || reading.status === "missing") &&
         <MailDraftActionButton action="reply" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()} />}
       {replying && <p role="status">{t("Saving…")}</p>}
-      {replyError && <p role="alert">{replyError.message}</p>}
+      {replyError && <MailDraftWarning message={replyError.message} />}
       {replyError?.refresh && readingAccess && <button className="ui-button" type="button"
         disabled={loadingBody || replying || replyBlocked}
         aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
