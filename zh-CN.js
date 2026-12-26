@@ -377,6 +377,7 @@ export default {
   "Mail subject": "邮件主题",
   "Message body": "邮件正文",
   "Discard unsaved draft changes?": "放弃尚未保存的草稿修改？",
+  "Could not confirm the new draft. Save any current edits, then reload drafts in the original message’s account before trying again.": "无法确认新草稿是否已保存。请先保存当前编辑，再到原邮件账号重新载入草稿，核对后再试。",
   "Delete this local draft?": "删除这封本地草稿？",
   "Unsaved changes to this draft will also be lost.": "这封草稿未保存的修改也会丢失。",
   "Saved subject": "已保存的主题",

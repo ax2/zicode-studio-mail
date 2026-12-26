@@ -897,6 +897,22 @@ it("does not create a reply after the search source changes during confirmation"
   expect(gmail.queryByRole("button", { name: "Reply to email" })).toBeNull();
 });
 
+it("rejects an incomplete new draft before switching to the search result’s account", async () => {
+  const { transport, confirm, reply } = setupCachedReply();
+  const read = await showCachedAlibabaMessage();
+  const backend = transport.getMockImplementation();
+  transport.mockImplementation(request => request.kind === "replyDraft"
+    ? Promise.resolve({ ...reply, body: undefined } as unknown as typeof reply) : backend!(request));
+  const subject = screen.getByLabelText<HTMLInputElement>("Mail subject");
+  fireEvent.change(subject, { target: { value: "Local text to keep" } });
+  confirm.mockReturnValue(true);
+  await act(async () => { fireEvent.click(read.getByRole("button", { name: "Reply to email" })); });
+  expect(read.getByRole("alert").textContent).toBe("Could not confirm the new draft. Save any current edits, then reload drafts in the original message’s account before trying again.");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
+  expect(subject.value).toBe("Local text to keep");
+  expect(transport.mock.calls.filter(([request]) => request.kind === "replyDraft")).toHaveLength(1);
+});
+
 it("reports a stale cached source next to the reply action and permits retry", async () => {
   const { transport, reply } = setupCachedReply();
   const read = await showCachedAlibabaMessage();

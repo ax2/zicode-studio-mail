@@ -15,7 +15,7 @@ import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
-import { readDrafts } from "./mail-draft-list";
+import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
 import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
@@ -159,8 +159,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (directoryChange) changeDirectory(directoryChange, undefined, id);
     applyAccount(id,rows,id === account ? draftId : undefined);
   }
-  function openReply(draft:Draft, sender = account){
-    setDrafts(old=>[draft,...old.filter(item=>item.id!==draft.id)]);
+  function openReply(draft: Draft, sender = account, rows?: Draft[]) {
+    checkNewDraft(draft, rows ?? drafts);
+    if (rows) applyAccount(sender, rows);
+    setDrafts([draft, ...(rows ?? drafts)]);
     const signature = draft.body === "" ? initialSignature(accounts.find(row => row.id === sender), "reply") : "";
     setEdit(signature ? { ...draft, body: signature } : draft);
     setDraftState(signature ? "dirty" : "clean");
@@ -175,9 +177,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       if(!isCurrent())return;
       const draft=await create();
       if(!isCurrent())return;
-      if(!draft?.id || !Number.isSafeInteger(draft.revision) || draft.revision<1)throw Error("mail_storage");
-      if(rows)applyAccount(id,rows);
-      openReply(draft, id);
+      openReply(draft, id, rows);
     }, reason=>{throw reason});
   }
   useLayoutEffect(() => {
