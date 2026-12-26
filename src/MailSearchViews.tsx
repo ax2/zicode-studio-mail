@@ -8,7 +8,29 @@ type View = { id: string; name: string; filters: SearchFilters };
 type Receipt = { views: View[]; selected: string | null };
 type Mode = "save" | "rename" | "delete";
 
-export function MailSearchViews({ account, invoke, filters, folders, onEdit, onApply, blocked }: {
+function SavedFilters({ filters, folderName, gmail }: {
+  filters: SearchFilters;
+  folderName?: string;
+  gmail: boolean;
+}) {
+  const heading = useId();
+  const { sender, start, end, folder } = filters;
+  const location = !folder ? t(gmail ? "All Gmail labels" : "All folders")
+    : folder === "INBOX" ? t("Inbox") : folderName || folder;
+  return <section className="mail-view-preview" aria-labelledby={heading} aria-live="polite">
+    <strong id={heading}>{t("Saved filters")}</strong>
+    <dl>
+      <dt>{t(gmail ? "Gmail label" : "IMAP folder")}</dt>
+      <dd translate="no"><bdi>{location}</bdi></dd>
+      {sender && <><dt>{t("Filter by sender")}</dt><dd translate="no"><bdi>{sender}</bdi></dd></>}
+      {start && <><dt>{t("From date")}</dt><dd>{start}</dd></>}
+      {end && <><dt>{t("Through date")}</dt><dd>{end}</dd></>}
+    </dl>
+  </section>;
+}
+
+export function MailSearchViews({ account, gmail, invoke, filters, folders, onEdit, onApply, blocked }: {
+  gmail: boolean;
   account: string;
   invoke: Invoke;
   filters: SearchFilters;
@@ -37,8 +59,9 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
   const dateError = invalid && <span role="alert" id={dateErrorId}>
     {t("The end date cannot be earlier than the start date.")}
   </span>;
-  const folderMissing = Boolean(view?.filters.folder && view.filters.folder !== "INBOX" &&
-    !folders.some(item => item.id === view.filters.folder));
+  const savedFolder = folders.find(item => item.id === view?.filters.folder);
+  const folderMissing = Boolean(view?.filters.folder && view.filters.folder !== "INBOX" && !savedFolder);
+  const deletePrompt = useId();
 
   async function request(kind: Mode | "list") {
     if (busy) return;
@@ -107,6 +130,8 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
             <option value="">{t("Saved searches")}</option>
             {views.map(item => <option key={item.id} value={item.id} translate="no">{item.name}</option>)}
           </select>
+          {view && mode !== "save" &&
+            <SavedFilters filters={view.filters} folderName={savedFolder?.name} gmail={gmail} />}
           {view && !mode && <div className="mail-view-management">
             <button type="button" className="ui-button ui-button--sm" disabled={busy || blocked || folderMissing}
               onClick={() => { edit(); onApply(view.filters); setOpen(false); toggle.current?.focus(); }}>{t("Run saved search")}</button>
@@ -117,9 +142,11 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
           </div>}
         </>}
       </div>
-      {folderMissing && <small role="status">{t("This folder is not in the local directory. Refresh the directory to use this view.")}</small>}
+      {folderMissing && mode !== "save" && <small role="status">{t("This folder is not in the local directory. Refresh the directory to use this view.")}</small>}
       {mode && <div className="mail-view-actions mail-view-confirm">
-        {mode === "delete" ? <small>{t("Delete only the view? Messages will be kept.")}</small> :
+        {mode === "delete" ? <small id={deletePrompt}>
+          <strong><bdi translate="no">{view?.name}</bdi></strong> · {t("Delete only the view? Messages will be kept.")}
+        </small> :
           <label>{t("View name")}<input className="ui-input" ref={nameField} value={name} maxLength={64} disabled={busy}
             onChange={event => setName(event.target.value)}
             onKeyDown={event => {
@@ -129,6 +156,7 @@ export function MailSearchViews({ account, invoke, filters, folders, onEdit, onA
               }
             }} /></label>}
         <button type="button" className="ui-button ui-button--sm ui-button--primary"
+          aria-describedby={mode === "delete" ? deletePrompt : undefined}
           disabled={busy || (mode !== "delete" && !name.trim()) || (mode === "save" && (invalid || !(active || folder)))}
           onClick={() => void request(mode)}>{t(mode === "delete" ? "Confirm deletion" : "Save")}</button>
         <button type="button" className="ui-button ui-button--sm" disabled={busy} onClick={() => { edit(); toggle.current?.focus(); }}>{t("Cancel")}</button>

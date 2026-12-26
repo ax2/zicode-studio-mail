@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { CachedMailSearch } from "./CachedMailSearch";
@@ -60,12 +60,41 @@ it("saves only structured filters, reopens, renames, runs and deletes a local vi
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   change("Saved searches", view.id);
   click("Delete view");
+  const confirmation = screen.getByRole("button", { name: "Confirm deletion" });
+  const prompt = document.getElementById(confirmation.getAttribute("aria-describedby")!);
+  expect(prompt?.textContent).toContain("Receipts");
+  expect(prompt?.textContent).not.toContain(view.name);
   click("Confirm deletion");
   await waitFor(() => expect(screen.queryByText("Receipts")).toBeNull());
   expect(invoke).toHaveBeenCalledTimes(7);
   expect(invoke).toHaveBeenLastCalledWith({ kind: "searchViews", account: first.id,
     action: { kind: "delete", id: view.id } });
   expect(screen.getByText("No matching cached messages.")).toBeTruthy();
+});
+
+it("previews stored conditions independently of pending input without running a search", async () => {
+  const other = { id: "second", name: "Recent", filters: { sender: "", folder: "", start: filters.end, end: "" } };
+  const invoke = vi.fn().mockResolvedValue({ views: [view, other] });
+  const gmail = vi.fn().mockResolvedValue([{ id: "Archive", name: "Team archive" }]);
+  render(<CachedMailSearch {...props} gmail={gmail} invoke={invoke} />);
+  await screen.findByText("Team archive");
+  change("Search cached mail", "private keyword");
+  click("Filters and saved searches");
+  await screen.findByText(view.name);
+  change("Filter by sender", "Different sender");
+  change("Saved searches", view.id);
+  const preview = () => screen.getByRole("region", { name: "Saved filters" });
+  for (const text of ["Gmail label", "Team archive", "Team", filters.start, filters.end]) {
+    expect(within(preview()).getByText(text)).toBeTruthy();
+  }
+  expect(preview().textContent).not.toMatch(/private keyword|Different sender/);
+  expect(screen.getByLabelText<HTMLInputElement>("Filter by sender").value).toBe("Different sender");
+  change("Saved searches", other.id);
+  expect(preview().textContent).toContain("All Gmail labels");
+  expect(preview().textContent).not.toMatch(/Team|Through date/);
+  change("Search scope", second.id);
+  expect(screen.queryByRole("region", { name: "Saved filters" })).toBeNull();
+  expect(invoke).toHaveBeenCalledOnce();
 });
 
 it("clears applied filters while preserving the saved view and search scope", async () => {
@@ -180,6 +209,9 @@ it("does not widen a missing folder to the whole account and rejects reversed da
   click("Filters and saved searches");
   await screen.findByText(view.name);
   change("Saved searches", view.id);
+  const preview = screen.getByRole("region", { name: "Saved filters" });
+  expect(preview.textContent).toContain("IMAP folder");
+  expect(preview.textContent).toContain("Archive");
   click("Run saved search");
   change("From date", filters.end);
   change("Through date", filters.start);

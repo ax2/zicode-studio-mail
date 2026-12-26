@@ -113,6 +113,7 @@ export default {
   "Through date": "截止日期",
   "The end date cannot be earlier than the start date.": "截止日期不能早于起始日期。",
   "Only sender, folder and dates are saved on this device. Keywords are excluded.": "仅在本机保存发件人、目录和日期，不保存关键词。",
+  "Saved filters": "已保存的筛选条件",
   "Saved searches": "快捷视图",
   "Save as view": "存为视图",
   "Run saved search": "使用视图",
