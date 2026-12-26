@@ -3,19 +3,14 @@ import { t } from "@zicode/studio-sdk";
 import type { MessageRef } from "./MailAttachments";
 import { requireMailConfirmation, type MailManagementReceipt } from "./mail-management-receipt";
 import type { Invoke } from "./index";
+import { hasRevision, pendingStars, starKey, type StarIdentity } from "./mail-star-revisions";
 
-type Identity = { id: string; folder: string; epoch: number };
 type State = { starred: boolean; revision?: string; busy?: boolean; failure?: "local" | "sync" };
-type Pending = Identity & State;
 type Options = { local: Invoke; gmail?: Invoke; alibaba?: Invoke; accounts: { id: string; provider: string }[] };
 
-function identity(message: MessageRef): Identity {
+function identity(message: MessageRef): StarIdentity {
   return "id" in message ? { id: message.id, folder: "", epoch: 0 }
     : { id: String(message.uid), folder: message.folder ?? "INBOX", epoch: message.uidValidity };
-}
-
-function key(account: string, row: Identity) {
-  return JSON.stringify([account, row.folder, row.epoch, row.id]);
 }
 
 const Context = createContext<{
@@ -44,14 +39,9 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
     if (!owner || owner.local !== local || owner.loading.has(account)) return;
     owner.loading.add(account);
     try {
-      const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
+      const pending = await pendingStars(local, account);
       if (source.current !== owner) return;
-      if (!Array.isArray(rows)) throw Error("mail_storage");
-      setStates(previous => {
-        const next = new Map(previous);
-        for (const row of rows) next.set(key(account, row), row);
-        return next;
-      });
+      setStates(previous => new Map([...previous, ...pending]));
       setReady(previous => new Map(previous).set(account, true));
     } catch {
       if (source.current !== owner) return;
@@ -63,7 +53,7 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
   async function change(message: MessageRef, previous: State, retry: boolean) {
     const account = message.accountId;
     const row = identity(message);
-    const id = key(account, row);
+    const id = starKey(account, row);
     const isGmail = "id" in message;
     const owner = source.current;
     const remote = isGmail ? gmail : alibaba;
@@ -71,16 +61,29 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
       && current.current.accounts.some(item => item.id === account && item.provider === (isGmail ? "gmail" : "alibaba"));
     if (!owner || owner.local !== local || !valid() || owner.writing.has(id) || (retry && !previous.revision)) return;
     owner.writing.add(id);
-    const publish = (state: State) => {
-      if (source.current === owner) setStates(items => new Map(items).set(id, state));
+    const publish = (state: State | undefined) => {
+      if (source.current !== owner) return;
+      setStates(items => {
+        const next = new Map(items);
+        if (state) next.set(id, state);
+        else next.delete(id);
+        return next;
+      });
     };
     publish({ ...previous, busy: true });
     const starred = retry ? previous.starred : !previous.starred;
     let revision = retry ? previous.revision : undefined;
+    let submitted = false;
+    const reconcile = async (confirmed: boolean) => {
+      // Even a successful response can reach this window after a new local choice.
+      const pending = valid() ? await pendingStars(local, account).catch(() => null) : null;
+      if (pending && valid()) publish(pending.get(id) ?? (confirmed ? { starred } : undefined));
+      else publish({ starred, revision, failure: "sync" });
+    };
     try {
       if (!revision) {
         const staged = await local<{ revision: string }>({ kind: "stars", account, action: { kind: "stage", ...row, starred } });
-        if (!staged?.revision) throw Error("mail_storage");
+        if (!hasRevision(staged?.revision)) throw Error("mail_storage");
         revision = staged.revision;
       }
       publish({ starred, revision, busy: true });
@@ -89,36 +92,27 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
         ? await remote<{ connected: boolean; modify: boolean }>({ kind: "status", accountId: account }).then(r => r.connected && r.modify)
         : await remote<{ enabled: boolean; configured: boolean }>({ kind: "credentialStatus", accountId: account }).then(r => r.enabled && r.configured);
       if (!valid()) throw Error("mail_unavailable");
-      // Authorization may outlive the pending change. Re-read just before
-      // retrying so a newer intent remains visible and requires its own click.
-      if (retry) {
-        const rows = await local<Pending[]>({ kind: "stars", account, action: { kind: "list" } });
-        if (!valid()) throw Error("mail_unavailable");
-        const latest = rows.find(item => key(account, item) === id);
-        if (!latest) {
-          setStates(items => {
-            const next = new Map(items);
-            next.delete(id);
-            return next;
-          });
-          return;
-        }
-        if (latest.revision !== revision || latest.starred !== starred) {
-          publish(latest);
-          return;
-        }
+      // Another window may replace even a newly staged intent during authorization.
+      const latest = (await pendingStars(local, account)).get(id);
+      if (!valid()) throw Error("mail_unavailable");
+      if (!latest || latest.revision !== revision || latest.starred !== starred) {
+        publish(latest);
+        return;
       }
       if (!grant || !navigator.onLine) throw Error("mail_unavailable");
+      submitted = true;
       const receipt = await remote<MailManagementReceipt>(isGmail
         ? { kind: "modifyMessages", accountId: account, ids: [message.id],
             addLabels: starred ? ["STARRED"] : [], removeLabels: starred ? [] : ["STARRED"] }
         : { kind: "setStar", ...message, folder: row.folder, starred });
       if (!valid()) throw Error("mail_unconfirmed");
       requireMailConfirmation([isGmail ? message.id : message.uid], receipt);
-      await local({ kind: "stars", account, action: { kind: "confirm", revision } });
-      publish({ starred });
+      const result = await local<{ confirmed: boolean } | null>({ kind: "stars", account, action: { kind: "confirm", revision } });
+      // Some hosts resolve with no value. A remaining revision always takes precedence.
+      await reconcile(result == null || result.confirmed === true);
     } catch {
-      publish(revision ? { starred, revision, failure: "sync" } : { ...previous, busy: false, failure: "local" });
+      if (submitted) await reconcile(false);
+      else publish(revision ? { starred, revision, failure: "sync" } : { ...previous, busy: false, failure: "local" });
     } finally {
       owner.writing.delete(id);
       if (source.current === owner) window.dispatchEvent(new CustomEvent("studio-mail-stars-updated", { detail: account }));
@@ -136,7 +130,7 @@ export function MailStar({ message, starred = false, subject }: {
   const account = message.accountId;
   useEffect(() => { load?.(account); }, [load, account]);
   if (!store) return null;
-  const state: State = store.states.get(key(account, identity(message))) ?? { starred };
+  const state: State = store.states.get(starKey(account, identity(message))) ?? { starred };
   const ready = store.ready.get(account);
   const label = t(state.starred ? "Remove star" : "Star message");
   return <span className="mail-star-control">

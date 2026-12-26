@@ -78,11 +78,11 @@ it.each(["gmail", "alibaba"] as const)("keeps %s search unread and star pending 
   expect(reader.getByRole("alert").textContent).toMatch(/could not be confirmed/);
   expect(reader.getByText("Unread")).toBeTruthy();
   await click("Star message");
-  expect(stars).toEqual(["list", "stage"]);
+  expect(stars).toEqual(["list", "stage", "list", "list"]);
   expect(writes).toHaveLength(2);
   accept();
   await click("Star not synced · Retry");
-  await waitFor(() => expect(stars).toEqual(["list", "stage", "list", "confirm"]));
+  await waitFor(() => expect(stars).toEqual(["list", "stage", "list", "list", "list", "confirm", "list"]));
   await click("Mark as read");
   expect(reader.getByText("Read")).toBeTruthy();
   expect(reader.queryByRole("alert")).toBeNull();
