@@ -4,7 +4,7 @@ import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
-import { MailPreviewActive } from "./MailAttachments";
+import { MailPreviewActive, MailSamplePreview, type SampleTextPreview } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
 import { MailboxRetryContext, type MailboxRetries, useFolderRefreshPreference } from "./mailbox-refresh";
@@ -32,7 +32,7 @@ export type Invoke = StudioInvoke<Record<string, unknown>>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
-type MailPane = "inbox" | "search" | "drafts";
+export type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
@@ -654,7 +654,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         focusPane.current = "drafts";
         setPane("drafts");
         navigationTarget.ownerDocument.dispatchEvent(new CustomEvent("zicode:function-area-request", { detail: { open: false } }));
-      } : undefined} draftsActive={pane === "drafts"}
+      } : undefined} activePane={inWorkspace ? pane : "inbox"}
       onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
       connection={({ id, provider }) => {
         const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);
@@ -737,7 +737,7 @@ function MailLayoutControls({ layout, onChange }: {
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
   batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
-  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean } = {}) {
+  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview } = {}) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
@@ -745,7 +745,9 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
   function render() {
     const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated}/>;
     const workspace = batch?.workspace();
-    root?.render(workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail);
+    const content = workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail;
+    root?.render(options.isolated === true && options.previewSampleText
+      ? <MailSamplePreview.Provider value={options.previewSampleText}>{content}</MailSamplePreview.Provider> : content);
   }
   return {
     renderNavigation(el:HTMLElement){
