@@ -277,7 +277,7 @@ export default {
   "Mail account management": "邮箱账号管理",
   "Mail settings": "邮箱设置",
   "Loading mail settings…": "正在加载邮箱设置…",
-  "Could not load mail settings. You can still download individual messages.": "无法加载邮箱设置。你仍可以手动下载单封邮件正文。",
+  "Could not load mail settings. Message snippets are hidden. You can still download individual messages.": "无法加载邮箱设置。列表已暂时隐藏正文摘要，你仍可以手动下载单封邮件正文。",
   "Reading and privacy": "阅读与隐私",
   "Automatically download the message body": "打开邮件时自动下载正文",
   "Show message snippets in the list": "在邮件列表显示正文摘要",

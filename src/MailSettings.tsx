@@ -22,13 +22,15 @@ type Snapshot = {
 };
 
 function preferenceValue(response: Partial<Preferences>, legacyRead = false): Preferences {
-  const autoDownloadMessageBody = response?.autoDownloadMessageBody;
-  const pageSize = response?.pageSize ?? (legacyRead ? defaults.pageSize : undefined);
-  const showMessageSnippet = response?.showMessageSnippet ?? (legacyRead ? defaults.showMessageSnippet : undefined);
-  if ((!legacyRead && typeof response?.autoMarkRead !== "boolean") ||
-      typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
-      pageSize === undefined || !pageSizes.includes(pageSize)) throw Error("mail_invalid");
-  return { autoMarkRead: response.autoMarkRead === true, autoDownloadMessageBody, pageSize, showMessageSnippet };
+  // A legacy read may omit newer fields. Explicit null or invalid values are never defaults.
+  const fallback = legacyRead ? defaults : undefined;
+  const { autoDownloadMessageBody, autoMarkRead = fallback?.autoMarkRead,
+    pageSize = fallback?.pageSize, showMessageSnippet = fallback?.showMessageSnippet } = response ?? {};
+  if (typeof autoMarkRead !== "boolean" || typeof autoDownloadMessageBody !== "boolean" ||
+      typeof showMessageSnippet !== "boolean" || pageSize === undefined || !pageSizes.includes(pageSize)) {
+    throw Error("mail_invalid");
+  }
+  return { autoMarkRead, autoDownloadMessageBody, pageSize, showMessageSnippet };
 }
 
 function samePreferences(a: Preferences, b: Preferences | null) {
@@ -83,7 +85,7 @@ export function useMailPreferences(transport?: Invoke) {
     inbox: {
       autoDownloadMessageBody: !transport || state?.value?.autoDownloadMessageBody === true,
       pageSize: state?.value?.pageSize ?? defaults.pageSize,
-      showMessageSnippet: state?.value?.showMessageSnippet ?? defaults.showMessageSnippet,
+      showMessageSnippet: !transport || state?.value?.showMessageSnippet === true,
     },
     retry: () => {
       if (!transport || state?.phase !== "load-error") return;
@@ -118,7 +120,7 @@ export function MailSettings({ preferences, folderRefresh }: {
   return (
     <>
       {preferences.phase === "load-error" && <>
-        <p role="alert">{t("Could not load mail settings. You can still download individual messages.")}</p>
+        <p role="alert">{t("Could not load mail settings. Message snippets are hidden. You can still download individual messages.")}</p>
         <button className="ui-button ui-button--secondary" type="button" onClick={preferences.retry}>{t("Retry")}</button>
       </>}
       {value !== null && (
