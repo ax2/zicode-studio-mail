@@ -14,8 +14,8 @@ import { t, type Invoke as StudioInvoke } from "@zicode/studio-sdk";
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
-import {MailDelivery} from "./MailDelivery";
 import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
+import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
@@ -72,8 +72,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
   const [draftState, setDraftState] = useState<DraftState>("clean");
-  const copyOnly = needsDraftCopy(draftState);
-  const dirty = draftState === "dirty" || copyOnly;
+  const conflict = needsDraftCopy(draftState);
+  const dirty = draftState === "dirty" || conflict;
   const [busy,setBusy]=useState(true),[error,setError]=useState("");
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
@@ -147,8 +147,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
     if (!isCurrent()) return;
-    const rows = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
+    const result = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
     if (!isCurrent()) return;
+    const rows = Array.isArray(result) ? result : null;
     if (rows === null && id === account) {
       if (!draftsUnavailable) throw Error("mail_storage");
       return;
@@ -390,18 +391,18 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   });
   function change(key:"recipient"|"subject"|"body", value:string) {
     setEdit({ ...edit, [key]: value });
-    if (!copyOnly) setDraftState("dirty");
+    if (!conflict) setDraftState("dirty");
   }
   function selectDraft(draft: Draft) {
     void run(async isCurrent => {
       if (!await discard() || !isCurrent()) return;
-      if (copyOnly) return load(account, isCurrent, draft.id);
+      if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
       setDraftState("clean");
     });
   }
   function saveDraft(asCopy = false) {
-    if (!dirty || recoveringAttachments || mailBusy || asCopy !== copyOnly) return;
+    if (!dirty || recoveringAttachments || mailBusy || asCopy !== conflict) return;
     void run(async isCurrent => {
       const { recipient, subject, body } = edit;
       const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
@@ -683,8 +684,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
-    <button className="ui-button" type="button" disabled={!dirty || copyOnly || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
-    <MailDraftRecovery state={draftState} hasError={!!error} onCopy={() => saveDraft(true)} />
+    <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
+    <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
@@ -692,7 +693,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
-    {savedDraftReady&&!copyOnly&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
+    {savedDraftReady&&!conflict&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
     </div>
     </div>
     {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider></MailPaneSizing>;

@@ -11,8 +11,9 @@ export function needsDraftCopy(state: DraftState) {
   return state === "conflict" || state === "delete-unknown";
 }
 
-export function MailDraftRecovery({ state, hasError, onCopy }: {
+export function MailDraftRecovery({ state, busy, hasError, onCopy }: {
   state: DraftState;
+  busy: boolean;
   hasError: boolean;
   onCopy: () => void;
 }) {
@@ -20,8 +21,8 @@ export function MailDraftRecovery({ state, hasError, onCopy }: {
   const copy = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = copy.current;
-    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
-  }, [state]);
+    if (!busy && button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+  }, [state, busy]);
 
   if (needsDraftCopy(state)) return <>
     <p role="alert" id={warningId}>{t(state === "delete-unknown"

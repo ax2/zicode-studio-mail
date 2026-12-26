@@ -136,6 +136,24 @@ it.each<[string, () => unknown]>([
   expect(gmail).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "send" }));
 });
 
+it("keeps the recovered text until reloading drafts returns a list", async () => {
+  setLocale("en");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const reload = vi.fn().mockReturnValueOnce(undefined).mockReturnValueOnce([newer]);
+  draftHost(vi.fn(), reload, () => undefined);
+  await click(stored.subject);
+  await click("Delete draft");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: copyLabel }));
+  draftChange("Message body", text.body);
+  await click("Reload drafts");
+  expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: copyLabel })).toBeTruthy();
+  await click("Reload drafts");
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 async function conflict() {
   await click(stored.subject);
   draftChange("Recipient", text.recipient);
