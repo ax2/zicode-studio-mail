@@ -2,6 +2,7 @@ import { MailStar } from "./MailStars";
 import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
+import { useAutomaticBodyDownload } from "./mail-body-download";
 import { useAutoRead } from "./mail-auto-read";
 import { useSearchDraft } from "./use-search-draft";
 import { needsInlineImages } from "./mail-body-images";
@@ -74,10 +75,11 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const listId = useId();
   const sizing = useMailPaneStyle(readingLayout);
   const online = useSyncExternalStore(subscribeConnectionChange, () => navigator.onLine);
-  const automaticRead = useRef({ enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess });
+  const autoDownload = useAutomaticBodyDownload(active && autoDownloadMessageBody);
+  const automaticRead = useRef({ current, canDownloadFromCurrent, observedReadAccess });
   const markRead = useRef<((signal: AbortSignal) => void) | null>(null);
   const autoRead = useAutoRead(active && autoMarkRead, current, signal => markRead.current?.(signal));
-  automaticRead.current = { enabled: active && autoDownloadMessageBody, current, canDownloadFromCurrent, observedReadAccess };
+  automaticRead.current = { current, canDownloadFromCurrent, observedReadAccess };
   const [stars, setStars] = useState<"starred" | "pending" | null>(null);
   const [scope, setScope] = useState(current);
   const [folder, setFolder] = useState("");
@@ -429,16 +431,18 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       return;
     }
     setReading(original ? { ...original, refreshing: true } : { hit, status: "loading" });
+    const mayDownloadBody = download ? undefined : autoDownload.begin();
     function mayDownloadAutomatically() {
       const policy = automaticRead.current;
       const knownDenied = hit.account === policy.current ? policy.canDownloadFromCurrent === false
         : policy.observedReadAccess.get(hit.account) === false;
-      return !download && policy.enabled && !knownDenied && navigator.onLine && readingRequest.current === request;
+      return mayDownloadBody?.() && !knownDenied && readingRequest.current === request;
     }
+    const allowedAtOpen = mayDownloadAutomatically();
     let remoteRead = download;
     try {
       let body = await access.read(download);
-      if ((!body || needsInlineImages(body)) && mayDownloadAutomatically()) {
+      if (allowedAtOpen && (!body || needsInlineImages(body)) && mayDownloadAutomatically()) {
         const allowed = canDownloadFrom(hit.account) ||
           (hit.account !== current && !observedReadAccess.has(hit.account) && await access.canReadRemotely().catch(() => false));
         if (allowed && mayDownloadAutomatically()) {
