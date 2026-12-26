@@ -15,6 +15,7 @@ import { t, type Invoke as StudioInvoke } from "@zicode/studio-sdk";
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
+import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
 import {MailDelivery} from "./MailDelivery";
 import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
@@ -67,15 +68,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
   const [searchHasResult, setSearchHasResult] = useState(false);
-  const focusPane = useRef<MailPane | null>(null);
+  const focusPane = useRef<MailPane | "draft-start" | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
-  const [draftState, setDraftState] = useState<"clean" | "dirty" | "conflict" | "copied">("clean");
-  const conflict = draftState === "conflict";
+  const [draftState, setDraftState] = useState<DraftState>("clean");
+  const conflict = needsDraftCopy(draftState);
   const dirty = draftState === "dirty" || conflict;
   const [busy,setBusy]=useState(true),[error,setError]=useState("");
-  const conflictId = useId();
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
   const lock=useRef(true);
@@ -156,8 +156,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   async function load(id:string, isCurrent:()=>boolean, draftId?: string, directoryChange?: MailDirectoryChange){
     if (!isCurrent()) return;
-    const rows = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
+    const result = id ? await invoke<Draft[]>({kind:"drafts",account:id}).catch(() => null) : [];
     if (!isCurrent()) return;
+    const rows = Array.isArray(result) ? result : null;
     if (rows === null && id === account) {
       if (!draftsUnavailable) throw Error("mail_storage");
       return;
@@ -292,12 +293,17 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   useLayoutEffect(() => {
-    if (busy || view !== "mail" || focusPane.current !== pane) return;
+    const opening = focusPane.current === "draft-start";
+    if (busy || view !== "mail" || (opening ? "drafts" : focusPane.current) !== pane) return;
     focusPane.current = null;
     if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") {
-      composeBody.current?.focus();
-      if (!edit.id && !dirty) composeBody.current?.setSelectionRange(0, 0);
+      const body = composeBody.current;
+      if (body && (opening || (!edit.id && !dirty))) {
+        body.setSelectionRange(0, 0);
+        body.scrollTop = 0;
+      }
+      body?.focus();
     }
   });
 
@@ -404,7 +410,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     void run(async isCurrent => {
       const accepted = await discard();
       if (!isCurrent()) return;
-      if (inWorkspace && pane === "drafts") focusPane.current = "drafts";
+      if (inWorkspace && pane === "drafts") focusPane.current = accepted ? "draft-start" : "drafts";
       if (!accepted) return;
       if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
@@ -429,11 +435,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       }
       const draft = { ...candidate, id: saved.id, revision: saved.revision };
       setEdit(draft);
-      setDraftState(asCopy ? "copied" : "clean");
       if (!asCopy) {
+        setDraftState("clean");
         setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
         return;
       }
+      setDraftState(draftState === "delete-unknown" ? "recovered" : "copied");
       // The original may have been edited or deleted. Never reoffer its stale revision.
       const rows = await invoke<Draft[]>({ kind: "drafts", account }).catch(() => null);
       if (!isCurrent()) return;
@@ -444,7 +451,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         setError(t("The copy was saved. Reload drafts to see other changes."));
       }
     }, reason => {
-      if (!asCopy && edit.id && String(reason).replace(/^Error:\s*/, "") === "mail_conflict") {
+      if (!asCopy && edit.id && isDraftConflict(reason)) {
         setDraftState("conflict");
       } else setError(localMailError(reason));
     });
@@ -452,12 +459,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   function deleteDraft() {
     void run(async isCurrent => {
       if (!await window.confirm(t("Delete this local draft?")) || !isCurrent()) return;
-      await invoke({ kind: "delete", account, id: edit.id, revision: edit.revision });
+      const receipt = await invoke({ kind: "delete", account, id: edit.id, revision: edit.revision });
       if (!isCurrent()) return;
+      // Both local hosts return JSON null only after deleting this exact revision.
+      if (receipt !== null) return setDraftState("delete-unknown");
       setDrafts(old => old.filter(item => item.id !== edit.id));
       setEdit(blank());
       setDraftState("clean");
-    });
+    }, reason => setDraftState(isDraftConflict(reason) ? "conflict" : "delete-unknown"));
   }
   async function readDraftAttachments(target: AttachmentRefresh, isCurrent: () => boolean) {
     try {
@@ -693,11 +702,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
     <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
-    {conflict && <>
-      <p role="alert" id={conflictId}>{t("This draft was changed or deleted elsewhere. You can save the recipient, subject and message in a new draft without attachments or reply links.")}</p>
-      <button className="ui-button" type="button" aria-describedby={conflictId} onClick={() => saveDraft(true)}>{t("Save as a new draft")}</button>
-    </>}
-    {draftState === "copied" && !error && <p role="status">{t("Saved as a new draft. The original was left unchanged.")}</p>}
+    <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}

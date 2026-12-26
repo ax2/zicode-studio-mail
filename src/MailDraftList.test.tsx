@@ -155,10 +155,15 @@ it("returns keyboard focus to the editor after opening or cancelling a workspace
     await act(async () => { fireEvent.click(result); });
     expect(document.activeElement).toBe(body);
   };
+  body.scrollTop = 640;
   await choose("Lin");
   expect(body.value).toBe(first.body);
+  expect([body.scrollTop, body.selectionStart, body.selectionEnd]).toEqual([0, 0, 0]);
   fireEvent.change(body, { target: { value: "still editing" } });
+  body.setSelectionRange(2, 5);
+  body.scrollTop = 120;
   vi.spyOn(window, "confirm").mockReturnValue(false);
   await choose("Jun");
   expect(body.value).toBe("still editing");
+  expect([body.scrollTop, body.selectionStart, body.selectionEnd]).toEqual([120, 2, 5]);
 });
