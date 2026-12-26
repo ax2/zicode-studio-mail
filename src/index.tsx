@@ -16,6 +16,7 @@ import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
 import { readDrafts } from "./mail-draft-list";
+import { draftDeletePrompt } from "./mail-draft-delete";
 import {MailDelivery} from "./MailDelivery";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
@@ -442,7 +443,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   function deleteDraft() {
     void run(async isCurrent => {
-      if (!await window.confirm(t("Delete this local draft?")) || !isCurrent()) return;
+      const prompt = draftDeletePrompt(drafts, edit);
+      if (!prompt) return setDraftState("conflict");
+      if (!await window.confirm(prompt) || !isCurrent()) return;
       const receipt = await invoke({ kind: "delete", account, id: edit.id, revision: edit.revision });
       if (!isCurrent()) return;
       // Both local hosts return JSON null only after deleting this exact revision.
