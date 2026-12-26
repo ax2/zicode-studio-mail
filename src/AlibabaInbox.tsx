@@ -11,7 +11,8 @@ import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } f
 import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
-import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
+import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
+import { useMailListFilters } from "./use-mail-list-filters";
 import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
@@ -118,10 +119,12 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   const [credentialError, setCredentialError] = useState("");
   const [page,setPage]=useState<Page|null>(null),[body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
   const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
-  const [unreadFolder, setUnreadFolder] = useState<string | null>(null);
-  const unreadOnly = unreadFolder === folder;
-  const visibleMessages = unreadOnly ? page?.messages.filter(message => message.unread === true) : page?.messages;
-  const managementSelection = useMailMessageSelection(JSON.stringify([id, folder, page?.uidValidity, unreadOnly]), visibleMessages?.map(item => item.uid) ?? []);
+  const list = useMailListFilters(page?.messages, [id, folder], row =>
+    selected?.uidValidity === page?.uidValidity && (selected?.folder ?? "INBOX") === folder &&
+    body?.summary?.uid === row.uid && body.attachments?.length ? true : row.hasAttachments);
+  const managementSelection = useMailMessageSelection(
+    JSON.stringify([id, folder, page?.uidValidity, list.unread, list.attachments]), list.visible.map(item => item.uid),
+  );
   const archive = specialFolder(folders, "archive");
   const trash = specialFolder(folders, "trash");
   const moveSupport = folders.find(item => typeof item.moveSupported === "boolean")?.moveSupported;
@@ -542,18 +545,16 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
         messages={openReader => <>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
           {page?<>
-            {(unreadOnly || page.messages.some(item => typeof item.unread === "boolean")) &&
-              <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadFolder(value ? folder : null)} />}
+            {list.controls}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
-            {visibleMessages?.length ? <ul className="mail-inbox-list">{visibleMessages.map(m=><li className="mail-message-row" key={JSON.stringify([folder,page.uidValidity,m.uid])}>
+            {list.visible.length > 0 && <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={JSON.stringify([folder,page.uidValidity,m.uid])}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.uid)} />
               <button className="ui-button" type="button" aria-pressed={chosen?.uid===m.uid} onClick={event => { openReader(event.currentTarget); pick(m); }}>
                 <MailMessageListHeading details={alibabaHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
-                  hasAttachments={m.hasAttachments || Boolean(body?.summary?.uid === m.uid && body.attachments?.length)} />
+                  hasAttachments={list.hasFiles(m)} />
               </button>
               <MailStar message={{ accountId: id, folder, uidValidity: page.uidValidity, uid: m.uid }} starred={m.starred} subject={m.subject} />
-            </li>)}</ul>
-              : <p role={unreadOnly ? "status" : undefined}>{t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}</p>}
+            </li>)}</ul>}
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
             </button>}

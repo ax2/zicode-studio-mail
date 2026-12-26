@@ -16,6 +16,7 @@ import { MailDraftWarning } from "./MailMessageActions";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import type { SearchTargets } from "./MailListActions";
+import { useMailListFilters } from "./use-mail-list-filters";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
 import type { Invoke } from "./index";
 
@@ -108,6 +109,8 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   }, [confirm]);
   const [offset, setOffset] = useState(0);
   const [reading, setReading] = useState<Reading | null>(null);
+  const { visible, controls, hasFiles, reset: resetListFilters } = useMailListFilters(page?.items, "search", row =>
+    reading?.status === "ready" && reading.body.attachments?.length && isSameMessage(row, reading.hit) ? true : row.hasAttachment);
   useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -223,6 +226,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     setDraftError(null);
   }, [onReadingChange]);
   const clear=useCallback(()=>{
+    resetListFilters();
     setStars(null);
     requestedOffset.current = null;
     displayedOffset.current = null;
@@ -237,7 +241,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     closeReading();
     setError(false);
     setFailedRefresh(null);
-  },[closeReading]);
+  },[closeReading, resetListFilters]);
   const readDirectory = useCallback(async () => {
     if (!directoryInvoke) return;
     const request = ++directoryGeneration.current;
@@ -464,6 +468,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setAttachmentRefresh(null);
         setDraftError(null);
       }
+      if (body?.attachments?.length && hit.hasAttachment !== true) {
+        setPage(current => current && { ...current, items: current.items.map(row =>
+          isSameMessage(row, hit) ? { ...row, hasAttachment: true } : row) });
+      }
       setReading(body ? { hit, status: "ready", body } : { hit, status: "missing" });
     } catch (reason) {
       if (readingRequest.current !== request) return;
@@ -565,14 +573,14 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
       }}>{t("Retry cached search")}</button>}
     {page && <>
-      {!page.items.length && <p role="status">{t("No matching cached messages.")}</p>}
-      <ul className="mail-inbox-list">{page.items.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
+      {controls}
+      <ul className="mail-inbox-list">{visible.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button ref={index === 0 ? firstResult : undefined} className="ui-button" type="button" aria-pressed={Boolean(reading && isSameMessage(reading.hit, hit))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
           <small className="mail-message-list-meta">
             <span translate="no">{hit.sender} · {hit.address}{hit.folder && <> · {hit.folder === "INBOX" ? t("Inbox") : hit.folder}</>}</span>
             <MailReadStatus unread={hit.unread} />
-            {hit.hasAttachment === true && <> · {t("Attachments")}</>}
+            {hasFiles(hit) && <> · {t("Attachments")}</>}
           </small>
         </button>
         {hit.provider === "gmail" ? <MailStar message={{ accountId: hit.account, id: hit.id }} starred={hit.starred} subject={hit.subject} />
