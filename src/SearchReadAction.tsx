@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect,
 import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
-import type { MailManagementReceipt } from "./MailMessageActions";
+import { requireMailConfirmation, type MailManagementReceipt } from "./mail-management-receipt";
 import type { MailSource } from "./mail-directory-state";
 import type { Invoke } from "./index";
 
@@ -116,9 +116,7 @@ function ProviderReadAction({ message, invoke, describe, unread, blocked, writin
         ? { kind: "modifyMessages", accountId, ids: [id], addLabels: request.unread ? [] : ["UNREAD"], removeLabels: request.unread ? ["UNREAD"] : [] }
         : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: request.unread });
       if (!isCurrent()) return;
-      if (!receipt || receipt.error || receipt.incomplete.length || receipt.unknown.length || !receipt.completed.includes(id)) {
-        throw Error(receipt?.error ?? "mail_management_failed");
-      }
+      requireMailConfirmation([id], receipt);
       target?.current?.(message, !request.unread);
       onConfirmed(!request.unread);
     } catch (reason) {
