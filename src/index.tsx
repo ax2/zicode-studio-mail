@@ -29,7 +29,7 @@ export type Invoke = StudioInvoke<Record<string, unknown>>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
-type MailPane = "inbox" | "search" | "drafts";
+export type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
   mail_signature_conflict: "Signatures changed in another window. Reopen Mail before saving.",
@@ -643,7 +643,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         focusPane.current = "drafts";
         setPane("drafts");
         navigationTarget.ownerDocument.dispatchEvent(new CustomEvent("zicode:function-area-request", { detail: { open: false } }));
-      } : undefined} draftsActive={pane === "drafts"}
+      } : undefined} activePane={inWorkspace ? pane : "inbox"}
       onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
       connection={({ id, provider }) => {
         const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);

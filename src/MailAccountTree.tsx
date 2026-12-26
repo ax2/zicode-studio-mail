@@ -1,12 +1,12 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isImeComposing } from "@zicode/studio-sdk";
 import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import { type MailAccount, type MailConnection, mailConnectionCopy, providerName, readConnection } from "./MailAccountManagement";
-import { type DirectoryEntry, MailboxDirectory, MailDirectoryTarget } from "./MailInboxLayout";
+import { type DirectoryEntry, MailboxDirectory, MailDirectoryContext } from "./MailInboxLayout";
 import { defaultDirectory, type MailDirectoryChange } from "./mail-directory-state";
-import type { Invoke } from "./index";
+import type { Invoke, MailPane } from "./index";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 
 type MailProvider = "gmail" | "alibaba";
@@ -156,7 +156,7 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   </li>;
 }
 
-export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, openDrafts, draftsActive, children }: {
+export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, openDrafts, activePane = "inbox", children }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -168,11 +168,12 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   navigationTarget?: HTMLElement;
   navigationHidden?: boolean;
   openDrafts?: () => void;
-  draftsActive?: boolean;
+  activePane?: MailPane;
   children?: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const directoryId = useId();
+  const directory = useMemo(() => ({ target, showingFolder: activePane === "inbox" }), [target, activePane]);
   const sizing = useMailPaneStyle("directory");
   const picker = useRef<HTMLSelectElement>(null);
   const returnPickerFocus = useRef(false);
@@ -207,7 +208,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
         {openDrafts && <li><div className="mail-directory-item">
           <button type="button" className="ui-button ui-button--ghost mail-directory-open mail-directory-folder"
-            aria-current={draftsActive ? "true" : undefined} onClick={openDrafts}>
+            aria-current={activePane === "drafts" ? "page" : undefined} onClick={openDrafts}>
             <MailActionIcon kind="drafts" />
             <span className="mail-directory-title">{t("Local drafts folder")}</span>
           </button>
@@ -219,6 +220,6 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
     data-workspace-sidebar={navigationTarget ? "" : undefined} onKeyDown={event => navigateTree(event, navigationTarget)}>
     {navigationTarget ? createPortal(navigation, navigationTarget) : navigation}
     {!navigationTarget && navigation && <MailPaneDivider pane="directory" controls={directoryId} />}
-    <div className="mail-account-content"><MailDirectoryTarget.Provider value={target}>{children}</MailDirectoryTarget.Provider></div>
+    <div className="mail-account-content"><MailDirectoryContext.Provider value={directory}>{children}</MailDirectoryContext.Provider></div>
   </section>;
 }

@@ -69,8 +69,9 @@ function fixture(unreadFlags?: readonly (boolean | undefined)[]) {
     };
     throw Error(`Unexpected Alibaba request: ${request.kind}`);
   });
-  const mount = () => render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke} transport={alibaba as Invoke} />);
-  return { mount, local, alibaba, preferences, archive };
+  const mount = (navigationTarget?: HTMLElement) => render(<Mail invoke={local as Invoke}
+    gmailTransport={gmail as Invoke} transport={alibaba as Invoke} navigationTarget={navigationTarget} />);
+  return { mount, local, gmail, alibaba, preferences, archive };
 }
 
 it("expands accounts independently, exposes only cached folders and restores expansion on reopen", async () => {
@@ -223,6 +224,45 @@ it("does not switch from the tree while a draft operation blocks account changes
   await act(async () => finishSave({ id: "saved", revision: 1 }));
   fireEvent.click(other);
   await screen.findByRole("button", { name: "Team inbox mail Read" });
+});
+
+it.each(["Local drafts folder", "New"])("marks only the visible folder after opening %s", async action => {
+  const mail = fixture();
+  const navigation = document.createElement("aside");
+  document.body.append(navigation);
+  try {
+    mail.mount(navigation);
+    const tree = within(navigation);
+    const inbox = await tree.findByRole("button", { name: "Inbox", current: "page" });
+    const drafts = tree.getByRole("button", { name: "Local drafts folder" });
+    const unread = "1 confirmed unread in loaded messages";
+    await waitFor(() => expect(inbox.getAttribute("aria-description")).toBe(unread));
+    const reads = () => mail.gmail.mock.calls.filter(([r]) => r.kind === "cachedPage" || r.kind === "list").length;
+    const initial = reads();
+    await act(async () => fireEvent.click(action === "New" ? screen.getByRole("button", { name: action }) : drafts));
+    expect(inbox.hasAttribute("aria-current")).toBe(false);
+    expect(inbox.getAttribute("aria-description")).toBe(unread);
+    expect(tree.getByRole("button", { current: "page" })).toBe(drafts);
+    expect(tree.getByRole("button", { name: "Open mailbox Personal (Gmail)", current: true })).toBeTruthy();
+    const body = screen.getByRole("textbox", { name: "Message body" });
+    fireEvent.change(body, { target: { value: "In progress" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(tree.queryByRole("button", { current: "page" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close mail search" }));
+    expect(tree.getByRole("button", { current: "page" })).toBe(drafts);
+    expect(body).toHaveProperty("value", "In progress");
+    expect(mail.preferences.size).toBe(0);
+    expect(reads()).toBe(initial);
+    await act(async () => fireEvent.click(inbox));
+    expect(tree.getByRole("button", { current: "page" })).toBe(inbox);
+    expect(drafts.hasAttribute("aria-current")).toBe(false);
+    fireEvent.click(drafts);
+    expect(screen.getByRole("textbox", { name: "Message body" })).toHaveProperty("value", "In progress");
+    await act(async () => fireEvent.click(tree.getByRole("button", { name: "Sent" })));
+    expect(tree.getByRole("button", { current: "page" })).toBe(tree.getByRole("button", { name: "Sent" }));
+  } finally {
+    navigation.remove();
+  }
 });
 
 it("renders account actions and folder badges in Chinese", async () => {
