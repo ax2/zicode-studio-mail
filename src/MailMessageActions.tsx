@@ -136,7 +136,7 @@ export function MailDraftWarning({ message }: { message: string }) {
   useLayoutEffect(() => {
     warning.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [message]);
-  return <p role="alert" ref={warning}>{message}</p>;
+  return <p className="mail-draft-warning" role="alert" ref={warning}>{message}</p>;
 }
 
 export function MailDraftActions({ children, disabled, forward }: { children?: ReactNode; disabled?: boolean; forward: () => void }) {
