@@ -6,6 +6,7 @@ import { useAutomaticBodyDownload } from "./mail-body-download";
 import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
+import { unconfirmedDraft } from "./mail-draft-list";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
@@ -13,7 +14,7 @@ import { MailListActions } from "./MailListActions";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
-import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
+import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
@@ -71,6 +72,7 @@ export function gmailError(e: unknown): string {
     case "gmail_page_expired":return t("This mail page expired. Refresh from the server to continue.");
     case "gmail_rate_limited":return t("Google has limited requests. Try again later.");
     case "gmail_network":return t("Could not connect to the mail server. Your local data is unchanged.");
+    case "mail_draft_unconfirmed":return t(unconfirmedDraft);
     case "mail_storage":
     case "gmail_storage":return t("Could not access local mail data.");
     default:return t("Mail operation failed. Check the account and try again.");
@@ -128,7 +130,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }, [body]);
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [replyRefresh,setReplyRefresh]=useState(false);
-  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[notice,setNotice]=useState("");
+  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<string | { draft: string }>("");
+  const notice = typeof feedback === "string" ? feedback : "";
   const [pageRecovery, setPageRecovery] = useState<{ cursor: string; next: "refresh" | "cache" } | null>(null);
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
   const activeLabel = useRef(label);
@@ -276,7 +279,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           setSavedGrantUnavailable(unavailable);
           if (unavailable) return false;
         }
-        setNotice(kind === "manage" ? mailManagementError(error, reason => gmailErrorCode(reason) === "gmail_network"
+        if (code === "mail_draft_unconfirmed") setNotice({ draft: gmailError(error) });
+        else setNotice(kind === "manage" ? mailManagementError(error, reason => gmailErrorCode(reason) === "gmail_network"
           ? t("The mail server could not be reached. Check the refreshed list before retrying.") : gmailError(reason)) : gmailError(error));
         onError?.(code);
         if (kind === "reply") setReplyRefresh(gmailReplyNeedsRefresh(error));
@@ -758,6 +762,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                  void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
                }} />
              </MailDraftActions>}
+             {typeof feedback !== "string" && <MailDraftWarning message={feedback.draft} />}
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}
       />

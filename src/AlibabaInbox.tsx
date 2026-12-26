@@ -6,6 +6,7 @@ import { useAutomaticBodyDownload } from "./mail-body-download";
 import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
+import { unconfirmedDraft } from "./mail-draft-list";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
 import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
@@ -14,7 +15,7 @@ import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailU
 import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
-import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
+import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {t} from "@zicode/studio-sdk";
 import type {Draft,Invoke} from "./index";
@@ -82,6 +83,7 @@ export function mailError(error:unknown) {
     mail_move_uncertain:"The move may be incomplete. Check both folders before trying again.",
     mail_management_failed:"The mail action could not be confirmed. Check the refreshed list before retrying.",
     mail_connect:"Could not connect to the mail server. Your local data is unchanged.",
+    mail_draft_unconfirmed: unconfirmedDraft,
     mail_storage:"Could not access local mail data.",
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
@@ -135,7 +137,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
       : [],
   };
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
-  const [online,setOnline]=useState(false),[error,setError]=useState("");
+  const [online,setOnline]=useState(false),[error,setError]=useState<string | { draft: string }>("");
   const [useCachedInbox, setUseCachedInbox] = useState(false);
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
   const [activity, setActivity] = useState<AlibabaActivity>("blocking");
@@ -237,7 +239,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
           if (code === "mail_client_password_or_admin_policy") onReadRejection?.(true);
           if (imapAvailabilityErrors.has(code)) setUseCachedInbox(true);
         }
-        (reportError ?? setError)(mailManagementError(error, mailError));
+        if (mailErrorCode(error) === "mail_draft_unconfirmed") setError({ draft: mailError(error) });
+        else (reportError ?? setError)(mailManagementError(error, mailError));
       }
       return false;
     }
@@ -412,6 +415,13 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
       if (mailErrorCode(error) === "mail_cache_empty" && current() && !lock.current) await req<Body>("read", ref);
     }
   });
+  function createDraft(kind: "replyDraft" | "forwardDraft", target: MessageRef) {
+    void run(async active => {
+      if (!await discard() || !active()) return;
+      const draft = await req<Draft>(kind, target);
+      if (active()) onReply(draft);
+    }, () => {}, { scopeCurrent: () => activeFolder.current === folder && activeMessage.current === target });
+  }
   function refreshMessageAttachments(ref: MessageRef) {
     if (!canReadFromServer || attachmentRefresh !== ref) return;
     void run(() => req<Body>("read", ref), fresh => {
@@ -571,15 +581,14 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
               <button className="ui-button" type="button" onClick={()=>readCached(selected)}>{t("Try again")}</button>
             </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
-             <MailDraftActions disabled={draftBusy} forward={() => {
-               void run(async active => await discard() && active() ? req<Draft>("forwardDraft", selected) : null,
-                 draft => { if (draft) onReply(draft); }, { scopeCurrent: () => activeFolder.current === folder });
-             }}>
-               <MailDraftActionButton action="reply" disabled={headerLimited||!chosen.replyTo||draftBusy} onClick={()=>{void run(async()=>await discard()?await req<Draft>("replyDraft",selected):null,d=>{if(d)onReply(d)})}} />
+             <MailDraftActions disabled={draftBusy} forward={() => createDraft("forwardDraft", selected)}>
+               <MailDraftActionButton action="reply" disabled={headerLimited||!chosen.replyTo||draftBusy}
+                 onClick={() => createDraft("replyDraft", selected)} />
              </MailDraftActions>
+             {typeof error !== "string" && <MailDraftWarning message={error.draft} />}
         </article>}
       />
-    </fieldset>{error&&<p role="alert">{error}</p>}
+    </fieldset>{typeof error === "string" && error && <p role="alert">{error}</p>}
     {embedded && authorization}
   </section>;
 }
