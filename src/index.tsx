@@ -67,7 +67,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
   const [searchHasResult, setSearchHasResult] = useState(false);
-  const focusPane = useRef<MailPane | null>(null);
+  const focusPane = useRef<MailPane | "draft-start" | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
@@ -283,12 +283,17 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   useLayoutEffect(() => {
-    if (busy || view !== "mail" || focusPane.current !== pane) return;
+    const opening = focusPane.current === "draft-start";
+    if (busy || view !== "mail" || (opening ? "drafts" : focusPane.current) !== pane) return;
     focusPane.current = null;
     if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") {
-      composeBody.current?.focus();
-      if (!edit.id && !dirty) composeBody.current?.setSelectionRange(0, 0);
+      const body = composeBody.current;
+      if (body && (opening || (!edit.id && !dirty))) {
+        body.setSelectionRange(0, 0);
+        body.scrollTop = 0;
+      }
+      body?.focus();
     }
   });
 
@@ -397,7 +402,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     void run(async isCurrent => {
       const accepted = await discard();
       if (!isCurrent()) return;
-      if (inWorkspace && pane === "drafts") focusPane.current = "drafts";
+      if (inWorkspace && pane === "drafts") focusPane.current = accepted ? "draft-start" : "drafts";
       if (!accepted) return;
       if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
