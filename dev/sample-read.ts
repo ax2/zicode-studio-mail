@@ -28,6 +28,7 @@ function same(a: Flag, b: Flag) {
 export function memoryReadFlags() {
   let flags: Flag[] = [];
   return (account: string, action: { kind: "list" } | Change) => {
+    if (!action) throw Error("mail_invalid");
     if (action.kind === "list") return structuredClone(flags.filter(row => row.account === account));
     const saved = checked(account, action);
     flags = [...saved, ...flags.filter(row => !saved.some(flag => same(flag, row)))];
@@ -61,8 +62,9 @@ export async function applySampleRead<T extends Sample>(local: Invoke, items: T[
   const accounts = [...new Set(items.map(item => item.account))];
   const all = await Promise.all(accounts.map(async account => {
     const flags = await local<Flag[]>({ kind: "sampleRead", account, action: { kind: "list" } });
-    if (!Array.isArray(flags) || !flags.every(row => row?.account === account &&
-      typeof row.unread === "boolean" && isSample(account, row.folder, row.epoch, row.id))) throw Error("mail_storage");
+    if (!Array.isArray(flags) || !flags.every((row, i) => row?.account === account &&
+      typeof row.unread === "boolean" && isSample(account, row.folder, row.epoch, row.id) &&
+      !flags.slice(0, i).some(previous => same(previous, row)))) throw Error("mail_storage");
     return flags;
   }));
   const flags = all.flat();

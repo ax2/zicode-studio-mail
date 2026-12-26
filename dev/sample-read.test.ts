@@ -56,6 +56,18 @@ it("refuses a whole batch before changing a valid member", async () => {
   expect(await find(local)).toEqual(original);
 });
 
+it("rejects ambiguous snapshots instead of showing stale or wrong-account read flags", async () => {
+  const local = memoryMail();
+  const page = { kind: "cachedPage", accountId: inbox.accountId };
+  for (const flags of [null, [saved, { ...saved, unread: true }], [{ ...saved, account: "demo-g" }],
+    [{ ...saved, id: "4" }], [{ ...saved, unread: 0 }], [{ ...saved, epoch: 2 }]]) {
+    const read = provider(false, (async () => flags) as Invoke);
+    await expect(read(page)).rejects.toThrow("mail_storage");
+  }
+  await expect(local({ kind: "sampleRead", account: ["demo-a"], action: { kind: "list" } })).rejects.toThrow("mail_invalid");
+  await expect(local({ kind: "sampleRead", account: "demo-a" })).rejects.toThrow("mail_invalid");
+});
+
 it("requires confirmation of every exact target, account, generation and flag without automatic retries", async () => {
   for (const receipt of [null, {}, [], [saved], [saved, saved], [saved, { ...saved, id: "2", folder: "Archive" }],
     ...[{ unread: true }, { account: "demo-g" }, { epoch: 2 }, { id: 2 }].map(change => [saved, { ...saved, id: "2", ...change }])]) {

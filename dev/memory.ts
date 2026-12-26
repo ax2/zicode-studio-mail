@@ -39,8 +39,8 @@ function editViews(views: View[], action: ViewAction) {
 export function memoryMail(): Invoke {
   const rows: MailAccount[] = structuredClone(accounts);
   const drafts = new Map<string, Draft[]>();
-  const stars = new Map<string, PendingStar[]>();
   const readFlags = memoryReadFlags();
+  const stars = new Map<string, PendingStar[]>();
   const views = new Map<string, View[]>();
   const preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
   const panes = { directory: 272, layout: "columns", columns: 39, rows: 44 };
@@ -71,7 +71,9 @@ export function memoryMail(): Invoke {
         views.set(account, saved);
         return result;
       }
-      case "sampleRead": return readFlags(account, r.action as Parameters<typeof readFlags>[1]);
+      case "sampleRead":
+        if (r.account !== account) throw Error("mail_invalid");
+        return readFlags(account, r.action as Parameters<typeof readFlags>[1]);
       case "stars": {
         const action = r.action as { kind: "list" } | ({ kind: "stage" } & Omit<PendingStar, "revision">);
         const pending = stars.get(account) ?? [];
