@@ -950,7 +950,7 @@ function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) 
     }
   });
   render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke}/>);
-  return { gmail, reply };
+  return { local, gmail, reply };
 }
 
 it("keeps Alibaba attachment downloads offline after IMAP rejects the saved client password", async () => {
@@ -1076,6 +1076,21 @@ async function showGmailMail(source: "inbox" | "search") {
   }
   return within(screen.getByRole("article", { name: source === "inbox" ? "Selected message" : "Cached message" }));
 }
+
+it("identifies a failed local draft read before a Gmail reply and allows retry", async () => {
+  const { local, gmail } = setupSavedGmailReply();
+  const read = await showGmailMail("search");
+  const create = await read.findByRole("button", { name: "Reply to email" });
+  local.mockRejectedValueOnce(Error("mail_storage"));
+  await act(async () => fireEvent.click(create));
+  expect(local).toHaveBeenLastCalledWith({ kind: "drafts", account: "peer" });
+  expect(read.getByRole("alert").textContent).toBe("Could not access local mail data.");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("primary");
+  expect(gmail.mock.calls.some(([r]) => r.kind === "replyDraft")).toBe(false);
+  await act(async () => fireEvent.click(create));
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("peer");
+  expect(gmail.mock.calls.filter(([r]) => r.kind === "replyDraft")).toHaveLength(1);
+});
 
 it("keeps an expired Gmail inbox attachment offline until its own account reconnects", async () => {
   const { gmail } = setupSavedGmailReply(false, async () => {});
