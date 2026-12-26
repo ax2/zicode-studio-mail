@@ -523,9 +523,13 @@ it("keeps deliberate focus movement and does not replay attachment focus after o
   ]);
 });
 
-it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
-  "reloads the saved %s draft after a successful attachment change and failed read",
-  async (provider, operation) => {
+it.each([
+  ["gmail", "pickAttachment", "unavailable"],
+  ["alibaba", "removeAttachment", "unavailable"],
+  ["gmail", "pickAttachment", "malformed"],
+])(
+  "reloads the saved %s draft after %s when the first list is %s",
+  async (provider, operation, failure) => {
     setLocale("en");
     const original = { id: "d", revision: 4, subject: "Saved fixture", recipient: "to@example.test", body: "Saved content",
       attachments: [{ id: "a", name: "initial.bin", size: 3 }] };
@@ -538,7 +542,10 @@ it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
       if (request.kind === operation) { changed = true; return { changed: true, revision: 5 }; }
       if (request.kind === "drafts" && request.account === "one") {
         if (!changed) return [original];
-        if (++readAfterChange === 1) throw Error("mail_storage");
+        if (++readAfterChange === 1) {
+          if (failure === "malformed") return [updated, { ...original, id: "other", attachments: [null] }];
+          throw Error("mail_storage");
+        }
         return [readAfterChange === 2 ? original : updated];
       }
       throw Error("unexpected request");
@@ -723,13 +730,16 @@ it.each(["accounts", "drafts"])("hides a stale draft when the replacement source
     .toEqual(failedRead === "accounts" ? ["accounts"] : ["accounts", "drafts"]);
 });
 
-it("keeps accounts and cached mail available while the selected account’s drafts cannot load", async () => {
+it.each(["unavailable", "malformed"])("keeps cached mail available while the selected account’s drafts are %s", async failure => {
   setLocale("en");
   let recovered = false;
   const invoke = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "accounts") return ["a", "b"].map(id => ({ id, provider: "gmail", address: id + "@example.test" }));
     if (request.kind !== "drafts") throw Error("unexpected local write");
-    if (request.account === "a" && !recovered) throw Error("mail_storage");
+    if (request.account === "a" && !recovered) {
+      if (failure === "malformed") return [{ id: "incomplete", revision: 1, subject: "Incomplete" }];
+      throw Error("mail_storage");
+    }
     return [{ id: "same-draft", revision: 1, recipient: "", subject: "Draft " + request.account, body: "Text " + request.account }];
   });
   const remote = vi.fn(async (request: Record<string, unknown>) => {
@@ -851,6 +861,21 @@ it("creates an offline reply on the result's account and opens the saved draft",
   expect(screen.getByLabelText<HTMLInputElement>("Search cached mail").value).toBe("");
   expect(screen.getByLabelText<HTMLSelectElement>("Search scope").value).toBe("current");
   expect(screen.queryByRole("article", { name: "Cached message" })).toBeNull();
+});
+
+it("does not create a cross-account reply with an invalid destination draft list", async () => {
+  const { invoke, transport, confirm, reply } = setupCachedReply();
+  const read = await showCachedAlibabaMessage();
+  const edit = screen.getByLabelText<HTMLInputElement>("Mail subject");
+  fireEvent.change(edit, { target: { value: "Still editing" } });
+  confirm.mockReturnValue(true);
+  invoke.mockResolvedValueOnce([reply, reply]);
+  await act(async () => fireEvent.click(read.getByRole("button", { name: "Reply to email" })));
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "drafts", account: "source" });
+  expect(read.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
+  expect(edit.value).toBe("Still editing");
+  expect(transport.mock.calls.some(([r]) => r.kind === "replyDraft")).toBe(false);
 });
 
 it("does not create a reply after the search source changes during confirmation", async () => {
