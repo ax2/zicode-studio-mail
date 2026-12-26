@@ -8,7 +8,8 @@ import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } f
 import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
-import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
+import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
+import { useMailListFilters } from "./use-mail-list-filters";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
@@ -98,10 +99,12 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
   const [labels,setLabels]=useState<Label[]>([]);
-  const [unreadLabel, setUnreadLabel] = useState<string | null>(null);
-  const unreadOnly = unreadLabel === label;
-  const visibleMessages = unreadOnly ? page?.items.filter(message => message.unread === true) : page?.items;
-  const managementSelection = useMailMessageSelection(JSON.stringify([id, label, unreadOnly]), visibleMessages?.map(item => item.id) ?? []);
+  const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
+  const list = useMailListFilters(page?.items, [id, label], row =>
+    body?.id === row.id && body.attachments?.length ? true : row.hasAttachments);
+  const managementSelection = useMailMessageSelection(
+    JSON.stringify([id, label, list.unread, list.attachments]), list.visible.map(item => item.id),
+  );
   const manageOptions = {
     scope: managementSelection.scope,
     confirmingTrash: managementSelection.confirmingTrash,
@@ -112,7 +115,6 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       ? labels.filter(item => item.type === "user" && item.id !== label) : [],
   };
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
-  const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
   const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
   const activeBody = useRef(body);
   activeBody.current = body;
@@ -698,17 +700,13 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </MailboxDirectory>}
         messages={openReader => <>
           {page?<>
-            {(unreadOnly || page.items.some(item => typeof item.unread === "boolean")) &&
-              <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadLabel(value ? label : null)} />}
-            {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>
-              {t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}
-            </p>}
+            {list.controls}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
-            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li className="mail-message-row" key={m.id}>
+            <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={m.id}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />
               <button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}>
                 <MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
-                  hasAttachments={m.hasAttachments || Boolean(body?.id === m.id && body.attachments?.length)} />
+                  hasAttachments={list.hasFiles(m)} />
               </button>
               <MailStar message={{ accountId: id, id: m.id }} starred={m.starred} subject={m.subject} />
             </li>)}</ul>
