@@ -3,13 +3,13 @@ import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchV
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
-import { MailDraftActionButton } from "./MailActionIcon";
+import { useSearchDraft } from "./use-search-draft";
 import { needsInlineImages } from "./mail-body-images";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@zicode/studio-sdk";
-import { MailAttachments, MailAttachmentReturn } from "./MailAttachments";
-import { type CreateMailReply, gmailReplyNeedsRefresh } from "./GmailInbox";
+import { MailAttachments, MailAttachmentReturn, MailSamplePreview } from "./MailAttachments";
+import type { CreateMailReply } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
@@ -107,9 +107,6 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const [reading, setReading] = useState<Reading | null>(null);
   useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
-  const [replying, setReplying] = useState(false);
-  const [replyError, setReplyError] = useState<{message:string; refresh?:boolean} | null>(null);
-  const replyPending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [failedRefresh, setFailedRefresh] = useState<number | null>(null);
@@ -117,11 +114,19 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const readingRequest = useRef<ReadingRequest | null>(null);
   const readingOwner = readingRequest.current;
   const readingAccess = reading && searchBodyAccess(reading.hit, gmail, alibaba);
+  const loadingBody = reading?.status === "loading" || reading?.refreshing === true;
+  const { draftActions, savingDraft, draftError, setDraftError } = useSearchDraft({
+    source: readingRequest, access: readingAccess, onCreate: onReply, blocked: replyBlocked || loadingBody,
+    hit: reading?.status === "ready" || reading?.status === "missing" ? reading.hit : undefined,
+    canForward: reading?.status === "ready" && Boolean(reading.body.text?.trim()) && !attachmentRefresh,
+  });
   const readKey = JSON.stringify(readingAccess?.message);
   const [verifiedReadAccess, setVerifiedReadAccess] = useState<ReadingRequest | null>(null);
   const [failedReadAccess, setFailedReadAccess] = useState<{ owner: ReadingRequest; attempt: number } | null>(null);
   const [readAccessAttempt, setReadAccessAttempt] = useState(0);
-  const needsRemoteAccess = reading?.status === "missing" || Boolean(reading?.status === "ready" && reading.body.attachments?.length) || Boolean(replyError?.refresh);
+  const previewSample = useContext(MailSamplePreview);
+  const needsRemoteAccess = reading?.status === "missing" || Boolean(draftError?.refresh) ||
+    Boolean(!previewSample && reading?.status === "ready" && reading.body.attachments?.length);
   const unknownSource = Boolean(readingOwner && readingOwner.hit.account !== current &&
     !observedReadAccess.has(readingOwner.hit.account));
   useEffect(() => {
@@ -144,9 +149,8 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
   }
   const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
-  const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || replyError?.refresh || attachmentRefresh);
+  const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || draftError?.refresh || attachmentRefresh);
   const connectionHint = useId();
-  const loadingBody = reading?.status === "loading" || reading?.refreshing === true;
   const searchBlocked = busy || loadingBody;
   const updatedAccounts = useRef(new Set<string>());
   const requestedOffset = useRef<number | null>(null);
@@ -213,7 +217,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     onReadingChange?.(false);
     setReading(null);
     setAttachmentRefresh(null);
-    setReplyError(null);
+    setDraftError(null);
   }, [onReadingChange]);
   const clear=useCallback(()=>{
     setStars(null);
@@ -401,7 +405,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     const replyRefresh = action === "reply-refresh";
     const refreshingAttachments = action === "attachment-refresh";
     const original = (replyRefresh || refreshingAttachments) && reading?.hit === hit ? reading : null;
-    const mayDownload = replyRefresh ? original && replyError?.refresh
+    const mayDownload = replyRefresh ? original && draftError?.refresh
       : refreshingAttachments ? original?.status === "ready" && attachmentRefresh
       : previous?.canDownload;
     if (download && (!canDownloadFrom(hit.account) || previous?.hit !== hit || !mayDownload)) return;
@@ -418,7 +422,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     if (download && previous && verifiedReadAccess === previous) setVerifiedReadAccess(request);
     if (!original) {
       setAttachmentRefresh(null);
-      setReplyError(null);
+      setDraftError(null);
     }
     const access = searchBodyAccess(hit, gmail, alibaba);
     if (!access) {
@@ -453,7 +457,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       request.canDownload = !body;
       if (original) {
         setAttachmentRefresh(null);
-        setReplyError(null);
+        setDraftError(null);
       }
       setReading(body ? { hit, status: "ready", body } : { hit, status: "missing" });
     } catch (reason) {
@@ -470,7 +474,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         request.canDownload = previous?.canDownload ?? false;
         setReading(original);
         if (refreshingAttachments) setAttachmentRefresh({ error: message });
-        else setReplyError({ message, refresh: true });
+        else setDraftError({ message, refresh: true });
       } else {
         request.canDownload = remoteRead;
         setReading({ hit, status: remoteRead ? "missing" : "failed", error: message });
@@ -482,28 +486,6 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   function returnToResults() {
     resultToRestore.current = { button: openedResult.current?.button };
     closeReading();
-  }
-  async function replyToReading() {
-    const source = readingRequest.current;
-    if (replyBlocked || replyPending.current || !reading || source?.hit !== reading.hit ||
-        !onReply || !readingAccess?.replyDraft || source.pending) return;
-    const isCurrent = () => readingRequest.current === source;
-    replyPending.current = true;
-    setReplying(true);
-    setReplyError(null);
-    try {
-      await onReply(reading.hit.account, readingAccess.replyDraft, isCurrent);
-    } catch (reason) {
-      if (!isCurrent()) return;
-      const sourceUnavailable = /^(?:Error:\s*)?mail_(?:cache_empty|inbox_changed)$/.test(String(reason));
-      setReplyError({
-        message: sourceUnavailable ? t("This cached message is unavailable. Search again before replying.") : readingAccess.error(reason),
-        refresh: reading.hit.provider === "gmail" && gmailReplyNeedsRefresh(reason),
-      });
-    } finally {
-      replyPending.current = false;
-      setReplying(false);
-    }
   }
   const results = <>
     <form className={splitPanes ? "mail-search-form" : undefined} onSubmit={event => {
@@ -596,7 +578,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     </>}
   </>;
   const selectedHit = reading && page?.items.find(hit => isSameMessage(hit, reading.hit));
-  const reader = reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || replying}>
+  const reader = reading && <article ref={readingArticle} aria-label={t("Cached message")} aria-busy={loadingBody || savingDraft}>
       <MailReadStatus unread={selectedHit?.unread} />
       <h3 ref={readingHeading} tabIndex={-1} translate="no">{reading.hit.subject||t("No subject")}</h3>
       <div className="ui-toolbar mail-message-actions">
@@ -612,7 +594,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
               return next;
             })}
             markRead={markRead} cancelAutoRead={autoRead.cancel}
-            describe={readingAccess.error} unread={selectedHit.unread} blocked={!online || !active || searchBlocked}
+            describe={readingAccess.error} unread={selectedHit.unread} blocked={!active || searchBlocked}
             onConfirmed={unread => confirm.current?.(selectedHit, unread)}
             onUncertain={() => window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: selectedHit.account }))} />}
       </div>
@@ -629,7 +611,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       }}>{t("Retry saved mail connection")}</button>}
       {reading.status === "missing" && <>
         {!needsConnection && <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>}
-        {readingAccess && !replyError?.refresh && <button className="ui-button" type="button"
+        {readingAccess && !draftError?.refresh && <button className="ui-button" type="button"
           aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
           onClick={() => void open(reading.hit, "download")}>
           {t("Download message body")}
@@ -657,12 +639,11 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
           aria-describedby={needsConnection ? connectionHint : undefined}
           onClick={() => void open(reading.hit, "attachment-refresh")}>{t("Refresh message for attachments")}</button>
       </>}
-      {onReply && readingAccess?.replyDraft && (reading.status === "ready" || reading.status === "missing") &&
-        <MailDraftActionButton action="reply" disabled={loadingBody || replying || replyBlocked} onClick={() => void replyToReading()} />}
-      {replying && <p role="status">{t("Saving…")}</p>}
-      {replyError && <p role="alert">{replyError.message}</p>}
-      {replyError?.refresh && readingAccess && <button className="ui-button" type="button"
-        disabled={loadingBody || replying || replyBlocked}
+      {draftActions}
+      {savingDraft && <p role="status">{t("Saving…")}</p>}
+      {draftError && <p role="alert">{draftError.message}</p>}
+      {draftError?.refresh && readingAccess && <button className="ui-button" type="button"
+        disabled={loadingBody || savingDraft || replyBlocked}
         aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
         onClick={() => void open(reading.hit, "reply-refresh")}>
         {t("Refresh message to reply")}

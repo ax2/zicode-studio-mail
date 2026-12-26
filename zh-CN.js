@@ -1,6 +1,9 @@
 export default {
   "Back to attachments": "返回附件",
   "Preview attachment": "预览附件",
+  "{index} of {total}": "同名 {index}/{total}",
+  "Offline samples are available for preview only.": "离线样例附件仅供预览。",
+  "This sample attachment is unavailable.": "该样例附件不可用。",
   "Partial preview. Download the attachment to read all pages.": "仅预览部分页面，下载附件可查看全文。",
   "Loading attachment preview…": "正在加载附件预览…",
   "Attachment exceeds the preview limit.": "附件超出预览大小限制。",
@@ -171,6 +174,7 @@ export default {
   "This Gmail message has no valid reply address or thread information.": "这封 Gmail 邮件没有有效的回复地址或会话信息。",
   "Changing the recipient or subject sends this as a new message.": "修改收件人或主题后，将作为新邮件发送。",
   "This cached message is unavailable. Search again before replying.": "这封缓存邮件已不可用。请重新搜索后再回复。",
+  "This cached message is unavailable. Search again before forwarding.": "这封缓存邮件已不可用。请重新搜索后再转发。",
   "Send saved draft": "发送已保存草稿",
   "Check local delivery status": "查询本地投递状态",
   "Checking local delivery status…": "正在查询本地投递状态…",

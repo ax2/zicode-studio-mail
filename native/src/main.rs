@@ -1,5 +1,6 @@
 //! Local-only debug host. No credential store, network client, or Studio profile.
 mod accounts;
+mod demo_read;
 mod demo_search_views;
 mod demo_stars;
 pub mod directory_preferences;
@@ -21,6 +22,10 @@ use uuid::Uuid;
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    SampleRead {
+        account: String,
+        action: demo_read::Action,
+    },
     SearchViews {
         account: String,
         action: demo_search_views::Action,
@@ -115,6 +120,8 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
       CREATE TABLE IF NOT EXISTS drafts(scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(scope,account,id),FOREIGN KEY(scope,account) REFERENCES accounts(scope,id));").map_err(|_|"mail_storage")?;
     db.execute_batch(signatures::SCHEMA)
         .map_err(|_| "mail_storage")?;
+    db.execute_batch(demo_read::SCHEMA)
+        .map_err(|_| "mail_storage")?;
     db.execute_batch(demo_stars::SCHEMA)
         .map_err(|_| "mail_storage")?;
     db.execute_batch(demo_search_views::SCHEMA)
@@ -134,6 +141,9 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
 fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
+        Request::SampleRead { account, action } => {
+            demo_read::operate(&mut db, scope, &account, action)
+        }
         Request::SearchViews { account, action } => {
             demo_search_views::operate(&mut db, scope, &account, action)
         }
