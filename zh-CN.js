@@ -65,6 +65,8 @@ export default {
   "No known unread messages loaded.": "当前已加载的邮件中没有可确认的未读邮件。",
   "Reading pane": "阅读区",
   "Back to message list": "返回邮件列表",
+  "Opening saved message…": "正在读取本地邮件…",
+  "Cancel opening": "取消打开",
   "Choose a message to read.": "请选择一封邮件阅读。",
   "Show offline inbox": "查看离线收件箱",
   "Search Gmail label": "搜索 Gmail 标签",

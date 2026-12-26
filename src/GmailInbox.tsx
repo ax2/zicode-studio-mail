@@ -3,6 +3,7 @@ import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
 import { useAutomaticBodyDownload } from "./mail-body-download";
+import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } from "./mailbox-refresh";
@@ -530,8 +531,11 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     void run("read", async isCurrent => {
       if (mode !== "download") {
         let cached: Body | null;
-        try { cached = await invoke<Body | null>({ kind: "cachedBody", ...target }); }
-        catch {
+        try {
+          const result = await cacheWait.read(invoke<Body | null>({ kind: "cachedBody", ...target }));
+          if (result === cancelledBodyLookup) return null;
+          cached = result;
+        } catch {
           if (isCurrent()) setLocalBodyFailed(true);
           return { body: null, fresh: false };
         }
@@ -546,6 +550,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       }
       return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
     }, result => {
+      if (!result) { setMessage(null); return; }
       if (result.fresh && result.body) acceptFreshBody(m.id, result.body);
       else setBody(result.body);
     });
@@ -609,6 +614,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
+  const cacheWait = useMailBodyWait(invoke, id);
   const autoDownload = useAutomaticBodyDownload(autoDownloadMessageBody &&
     (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true);
   const prefetch = body && message && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
@@ -682,6 +688,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
     <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}>
+      {cacheWait.notice}
       <MailInboxLayout
         onLeaveReader={() => { autoRead.cancel(); autoDownload.cancel(); }}
         layout={readingLayout}
