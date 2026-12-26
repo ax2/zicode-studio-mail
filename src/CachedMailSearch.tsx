@@ -547,7 +547,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
             void search(0, false, undefined, undefined, mode);
           }}>{t(mode === "starred" ? "Starred across folders" : "Unsynced stars")}</button>)}
       </div>}
-      {scope && provider && <MailSearchViews key={scope} account={scope} invoke={invoke}
+      {scope && provider && <MailSearchViews key={scope} account={scope} gmail={provider === "gmail"} invoke={invoke}
         filters={{ ...filters, folder }} folders={folders} blocked={searchBlocked}
         onEdit={next => { clear(); setFilters(next); }}
         onApply={view => {

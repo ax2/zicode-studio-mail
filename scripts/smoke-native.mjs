@@ -60,14 +60,23 @@ try {
   await session(async (call, server) => {
     const { withSamples } = await server.ssrLoadModule("/dev/fixtures.ts");
     const local = withSamples(async request => (await call(request)).data);
-    const savedViews = (await local(views("demo-a"))).views;
+    const { views: savedViews, supportsExpectedName } = await local(views("demo-a"));
+    assert.equal(supportsExpectedName, true);
     assert.deepEqual(savedViews, [{ id: viewId, name: saveView.name, filters }]);
     const run = () => local({ kind: "filteredSearch", account: "demo-a", filters: savedViews[0].filters, query: "", offset: 0 });
     assert.deepEqual((await run()).items.map(row => row.subject), ["Archived note"]);
-    const renamed = await local(views("demo-a", { kind: "rename", id: viewId, name: "Archive" }));
+    const renamed = await local(views("demo-a", { kind: "rename", id: viewId, name: "Archive", expectedName: saveView.name }));
     assert.equal(renamed.selected, viewId);
     assert.equal(renamed.views[0].name, "Archive");
-    assert.deepEqual((await local(views("demo-a", { kind: "delete", id: viewId }))).views, []);
+    for (const action of [{ kind: "rename", name: "Another name" }, { kind: "delete" }]) {
+      const stale = { ...action, id: viewId, expectedName: saveView.name };
+      assert.equal((await call(views("demo-a", stale))).error, "mail_view_changed");
+      assert.equal((await call(views("demo-g", stale))).error, "mail_view_missing");
+    }
+    assert.deepEqual((await local(views("demo-a"))).views, renamed.views);
+    const remove = { kind: "delete", id: viewId, expectedName: "Archive" };
+    assert.deepEqual((await local(views("demo-a", remove))).views, []);
+    assert.equal((await call(views("demo-a", remove))).error, "mail_view_missing");
     assert.deepEqual((await run()).items.map(row => row.subject), ["Archived note"]);
     const search = (account, pending = false) => local({ kind: "starredSearch", account, pending, offset: 0 })
       .then(page => page.items.map(row => [row.folder, row.starred]));

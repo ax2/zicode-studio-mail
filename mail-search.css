@@ -44,6 +44,23 @@
   margin-inline-start: var(--space-1);
 }
 
+.mail-search-views > small {
+  display: block;
+  margin-block-start: var(--space-1);
+}
+
+.mail-date-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.mail-search-views [role="alert"] {
+  color: var(--warning);
+}
+
 .mail-view-editor {
   display: grid;
   gap: var(--space-2);
@@ -73,6 +90,30 @@
 .mail-view-confirm input,
 .mail-view-editor .mail-search-filters input {
   inline-size: 100%;
+}
+
+.mail-view-preview {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+  padding: var(--space-2);
+  background: var(--accent-subtle);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-sm);
+}
+
+.mail-view-preview dl {
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  gap: var(--space-0-5) var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+
+.mail-view-preview dt {
+  color: var(--text-secondary);
+}
+
+.mail-view-preview dd {
+  margin: 0;
 }
 
 .mail-view-management,
