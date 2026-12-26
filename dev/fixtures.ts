@@ -1,6 +1,7 @@
 import type { Invoke } from "../src";
 import type { SearchFilters } from "../src/MailSearchViews";
 import { sampleAttachments } from "./sample-attachments";
+import { applySampleRead } from "./sample-read";
 
 export const accounts = [
   { id: "demo-a", address: "editor@example.test", provider: "alibaba" },
@@ -69,7 +70,10 @@ export function provider(gmail: boolean, local?: Invoke): Invoke {
       case "credentialStatus": return { enabled: false, configured: false };
       case "cachedFolders": return [{ id: "INBOX", name: "Inbox" }, { id: "Archive", name: "Archive" }];
       case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
-      case "cachedPage": return gmail ? { items: rows, nextCursor: null } : { uidValidity: 1, messages: rows, next: null };
+      case "cachedPage": {
+        const items = local ? await applySampleRead(local, rows) : rows;
+        return gmail ? { items, nextCursor: null } : { uidValidity: 1, messages: items, next: null };
+      }
       case "replyDraft":
       case "forwardDraft": {
         if (!local) throw Error("Offline demo");
@@ -78,8 +82,10 @@ export function provider(gmail: boolean, local?: Invoke): Invoke {
         return sampleDraft(local, source, r.kind === "forwardDraft");
       }
       case "cachedBody": {
-        const message = selected();
-        return message ? { ...message, summary: message } : null;
+        const row = selected();
+        if (!row) return null;
+        const [message] = local ? await applySampleRead(local, [row]) : [row];
+        return { ...message, summary: message };
       }
       default: throw Error("Offline demo");
     }
@@ -103,7 +109,7 @@ export function withSamples(local: Invoke): Invoke {
         .filter(row => !filters?.start || row.date >= filters.start)
         .filter(row => !filters?.end || row.date <= filters.end)
         .filter(row => [row.sender, row.subject, row.text].join(" ").toLowerCase().includes(term));
-      return { items, more: false };
+      return { items: await applySampleRead(local, items), more: false };
     }
     if (r.kind === "starredSearch") {
       const account = String(r.account);
@@ -114,7 +120,7 @@ export function withSamples(local: Invoke): Invoke {
           && item.epoch === (gmail ? 0 : row.epoch));
         return star && (r.pending || star.starred) ? [{ ...row, starred: star.starred }] : [];
       });
-      return { items: items.slice(Number(r.offset)), more: false };
+      return { items: await applySampleRead(local, items.slice(Number(r.offset))), more: false };
     }
     return local(r);
   }) as Invoke;

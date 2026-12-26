@@ -1,6 +1,8 @@
 import { MailDraftActionButton } from "./MailActionIcon";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
+import type { MessageRef } from "./MailAttachments";
+import { useSampleRead } from "./SearchReadAction";
 
 const MAX_SELECTION = 50;
 type MailId = string | number;
@@ -81,14 +83,29 @@ export type MailActionOptions = {
   targets: Destination[];
 };
 
-export function MailMessageActions<T extends MailId>({ ids, batch, onAction, scope, confirmingTrash, disabled, archive, trash, targets }: MailActionOptions & {
+export function MailMessageActions<T extends MailId>({ ids, batch, onAction, scope, confirmingTrash, disabled, archive, trash, targets, sample, unread }: MailActionOptions & {
   ids: T[];
+  unread?: boolean;
+  sample?: { message: (id: T) => MessageRef; clear: (ids: T[]) => void };
   batch?: boolean;
   onAction: (action: MailManagementAction, ids: T[]) => void;
 }) {
+  const { Control, target } = useSampleRead();
   if (!ids.length) return null;
   const blocked = disabled || ids.length > MAX_SELECTION;
   const label = batch ? t("Selected messages: {count}").replace("{count}", String(ids.length)) : t("Manage this message");
+  if (Control && sample) {
+    const messages = ids.map(sample.message);
+    return <section className="ui-toolbar mail-message-actions" aria-label={label}>
+      {batch && <span>{label}</span>}
+      <Control key={JSON.stringify([scope, ids])} messages={messages} unread={unread} blocked={ids.length > MAX_SELECTION}
+        onSaved={unread => {
+          for (const message of messages) target?.current?.(message, unread);
+          sample.clear(ids);
+          window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: messages[0].accountId }));
+        }} />
+    </section>;
+  }
   async function confirmTrash(trigger: HTMLButtonElement) {
     if (confirmingTrash.current) return;
     confirmingTrash.current = true;

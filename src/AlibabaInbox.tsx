@@ -131,6 +131,10 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   const manageOptions = {
     scope: managementSelection.scope,
     confirmingTrash: managementSelection.confirmingTrash,
+    sample: page ? {
+      message: (uid: number) => ({ accountId: id, folder, uidValidity: page.uidValidity, uid }),
+      clear: managementSelection.clear,
+    } : undefined,
     disabled: !canReadFromServer,
     archive: moveSupport === true && Boolean(archive && archive !== folder),
     trash: moveSupport === true && Boolean(trash && trash !== folder),
@@ -562,7 +566,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
         </>}
         reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
              <MailStar message={{ accountId: id, ...selected }} starred={chosen.starred} subject={chosen.subject} />
-             <MailMessageActions ids={[chosen.uid]} onAction={manage} {...manageOptions} />
+             <MailMessageActions ids={[chosen.uid]} unread={chosen.unread} onAction={manage} {...manageOptions} />
             {headerLimited && <p role="status">{t("Only part of the message header could be read. Reply is unavailable.")}</p>}
             {activity === "offline-body" && !cacheWait.notice && <p role="status">{t("Loading…")}</p>}
             {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
