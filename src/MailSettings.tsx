@@ -12,25 +12,27 @@ type Preferences = {
 };
 const defaults: Preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
 
+const preferenceKeys = Object.keys(defaults) as (keyof Preferences)[];
+
 type Snapshot = {
   transport: Invoke;
   loadAttempt: number;
   value: Preferences | null;
-  phase: "ready" | "load-error" | "saving" | "saved" | "save-error";
+  phase: "ready" | "load-error" | "saving" | "saved" | "merged" | "save-error";
 };
 
 function preferenceValue(response: Partial<Preferences>, legacyRead = false): Preferences {
   const autoDownloadMessageBody = response?.autoDownloadMessageBody;
   const pageSize = response?.pageSize ?? (legacyRead ? defaults.pageSize : undefined);
   const showMessageSnippet = response?.showMessageSnippet ?? (legacyRead ? defaults.showMessageSnippet : undefined);
-  if (typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
+  if ((!legacyRead && typeof response?.autoMarkRead !== "boolean") ||
+      typeof autoDownloadMessageBody !== "boolean" || typeof showMessageSnippet !== "boolean" ||
       pageSize === undefined || !pageSizes.includes(pageSize)) throw Error("mail_invalid");
   return { autoMarkRead: response.autoMarkRead === true, autoDownloadMessageBody, pageSize, showMessageSnippet };
 }
 
 function samePreferences(a: Preferences, b: Preferences | null) {
-  return a.autoDownloadMessageBody === b?.autoDownloadMessageBody &&
-    a.pageSize === b.pageSize && a.showMessageSnippet === b.showMessageSnippet && a.autoMarkRead === b.autoMarkRead;
+  return b !== null && preferenceKeys.every(key => a[key] === b[key]);
 }
 
 export function useMailPreferences(transport?: Invoke) {
@@ -55,12 +57,17 @@ export function useMailPreferences(transport?: Invoke) {
   const state = snapshot?.transport === transport && snapshot?.loadAttempt === loadAttempt ? snapshot : null;
   async function save(value: Preferences): Promise<boolean> {
     if (!transport || !state || state.value === null || state.phase === "saving") return false;
+    // The host merges omitted fields with the latest values in the profile.
+    const changed = preferenceKeys.filter(key => value[key] !== state.value?.[key]);
+    if (!changed.length) return true;
+    const patch = Object.fromEntries(changed.map(key => [key, value[key]]));
     const pending: Snapshot = { ...state, phase: "saving" };
     setSnapshot(pending);
     try {
-      const stored = preferenceValue(await transport({ kind: "writePreferences", ...value }));
-      if (!samePreferences(stored, value)) throw Error("mail_invalid");
-      setSnapshot(previous => previous === pending ? { ...pending, value: stored, phase: "saved" } : previous);
+      const stored = preferenceValue(await transport({ kind: "writePreferences", ...patch }));
+      if (changed.some(key => stored[key] !== value[key])) throw Error("mail_invalid");
+      const phase = samePreferences(stored, value) ? "saved" : "merged";
+      setSnapshot(previous => previous === pending ? { ...pending, value: stored, phase } : previous);
       return true;
     } catch {
       setSnapshot(previous => previous === pending ? { ...pending, phase: "save-error" } : previous);
@@ -99,7 +106,9 @@ export function MailSettings({ preferences, folderRefresh }: {
   const canRestore = value !== null && !samePreferences(defaults, value) && !saving;
   const status = preferences.phase === "loading" ? "Loading mail settings…" :
     saving ? "Saving mail settings…" : feedback ||
-      (dirty ? "Unsaved mail settings." : preferences.phase === "saved" ? "Mail settings saved." : "");
+      (dirty ? "Unsaved mail settings." :
+        preferences.phase === "merged" ? "Mail settings saved. Changes from another window were kept." :
+          preferences.phase === "saved" ? "Mail settings saved." : "");
 
   function edit(next: Preferences | null, message = "") {
     setDraft(next);

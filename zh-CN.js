@@ -298,6 +298,7 @@ export default {
   "Unsaved mail settings.": "邮箱设置尚未保存。",
   "Saving mail settings…": "正在保存邮箱设置…",
   "Mail settings saved.": "邮箱设置已保存。",
+  "Mail settings saved. Changes from another window were kept.": "邮箱设置已保存，已保留其他窗口的修改。",
   "Could not confirm the saved setting. Retry or reopen Mail to check.": "无法确认设置已保存。请重试，或重新打开邮箱核对。",
   "No local mail accounts.": "还没有添加本地邮箱账号。",
   "Checking saved mail authorization…": "正在读取已保存的邮箱授权…",
