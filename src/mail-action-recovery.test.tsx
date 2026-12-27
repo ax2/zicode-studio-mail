@@ -64,7 +64,10 @@ it.each(["gmail", "alibaba"] as const)("refreshes a %s batch without falsely mar
 
 it.each(["gmail", "alibaba"] as const)("keeps %s search unread and star pending until a confirmed manual retry", async provider => {
   const { stars, writes, accept } = setup(provider);
-  await screen.findByRole("button", { name: /Invoice 1.*Unread/ });
+  const first = await screen.findByRole("button", { name: /Invoice 1.*Unread/ });
+  const row = within(first.closest("li")!);
+  await waitFor(() => expect(row.getByRole<HTMLButtonElement>("button", { name: "Star message" }).disabled).toBe(false));
+  expect(stars).toEqual(["list"]);
   fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "Invoice" } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const search = within(screen.getByRole("group", { name: "Search cached inboxes" }));
@@ -74,15 +77,18 @@ it.each(["gmail", "alibaba"] as const)("keeps %s search unread and star pending 
     const button = await reader.findByRole("button", { name });
     await act(async () => { fireEvent.click(button); });
   };
+  await waitFor(() => expect(reader.getByRole<HTMLButtonElement>("button", { name: "Star message" }).disabled).toBe(false));
+  expect(stars).toEqual(["list", "list"]);
+  expect(writes).toHaveLength(0);
   await click("Mark as read");
   expect(reader.getByRole("alert").textContent).toMatch(/could not be confirmed/);
   expect(reader.getByText("Unread")).toBeTruthy();
   await click("Star message");
-  expect(stars).toEqual(["list", "stage", "list", "list"]);
+  expect(stars).toEqual(["list", "list", "stage", "list", "list"]);
   expect(writes).toHaveLength(2);
   accept();
   await click("Star not synced · Retry");
-  await waitFor(() => expect(stars).toEqual(["list", "stage", "list", "list", "list", "confirm", "list"]));
+  await waitFor(() => expect(stars).toEqual(["list", "list", "stage", "list", "list", "list", "confirm", "list"]));
   await click("Mark as read");
   expect(reader.getByText("Read")).toBeTruthy();
   expect(reader.queryByRole("alert")).toBeNull();
