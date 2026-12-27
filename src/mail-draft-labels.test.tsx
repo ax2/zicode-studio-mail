@@ -107,3 +107,33 @@ it("confirms the same saved row after filtering and unsaved edits, then deletes 
   await click(first.subject);
   expect(screen.getByLabelText("Message body")).toHaveProperty("value", first.body);
 });
+
+it.each(["subject", "recipient"] as const)("numbers rows whose saved %s differs only inside the omitted middle", field => {
+  const head = "📧".repeat(48);
+  const tail = "尾".repeat(47);
+  const a = { ...first, [field]: head + "Monday" + tail };
+  const b = { ...second, [field]: head + "Friday" + tail };
+  const literal = { ...first, id: "private-c", [field]: head + "…" + tail };
+  const visible = { ...first, id: "private-d", [field]: head + "Z" + tail };
+  const drafts = [visible, b, literal, a];
+  render(list(drafts));
+  for (const [index, draft] of [a, b, literal].entries()) {
+    const number = "Draft " + (index + 1) + " of 3";
+    const row = screen.getByRole("button", { name: draft.subject + " · " + number, description: draft.recipient });
+    expect(within(row).getByText(number)).toBeTruthy();
+    const prompt = draftDeletePrompt(drafts, draft);
+    expect(prompt).toContain(head + "…" + tail);
+    expect(prompt).toContain(number);
+    expect(prompt).not.toMatch(/Monday|Friday|private-/);
+  }
+  expect(draftDeletePrompt(drafts, visible)).not.toContain(" of ");
+  expect(screen.getByRole("button", { name: visible.subject, description: visible.recipient })).toBeTruthy();
+});
+
+it("normalizes composed characters before shortening the saved label", () => {
+  const a = { ...first, subject: "é".repeat(48) + "Monday" + "t".repeat(47) };
+  const b = { ...second, subject: "e\u0301".repeat(48) + "Friday" + "t".repeat(47) };
+  const prompt = draftDeletePrompt([b, a], b);
+  expect(prompt).toContain("Draft 2 of 2");
+  expect(prompt).toContain("é".repeat(48) + "…" + "t".repeat(47));
+});
