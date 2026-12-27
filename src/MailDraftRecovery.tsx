@@ -39,6 +39,7 @@ export function MailDraftRecovery({ state, busy, hasError, onCopy }: {
 
 const saveWarnings = {
   found: "A new draft has the same recipient, subject and message. You can open it without saving again.",
+  edited: "A draft matches your last save. You can continue in that draft and save your later edits when ready.",
   ambiguous: "No single new draft could be identified safely. Your edits are still here.",
   unavailable: "Could not check saved drafts. Your edits are still here.",
   changed: "The matching draft changed or disappeared. Your edits are still here.",
@@ -60,7 +61,8 @@ export function DraftSaveCheck({ status, busy, onCheck, onSeparate }: {
     <p role="alert" id={warningId}>{t(saveWarnings[status])}{" "}
       {t("Saving separately may create a duplicate without attachments or reply links.")}</p>
     <button type="button" className="ui-button" ref={primary} onClick={onCheck} aria-describedby={warningId}>
-      {t(status === "found" ? "Open matching draft" : "Check saved drafts")}
+      {t(status === "edited" ? "Use matching draft and keep edits"
+        : status === "found" ? "Open matching draft" : "Check saved drafts")}
     </button>
     <button type="button" className="ui-button" onClick={onSeparate} aria-describedby={warningId}>
       {t("Save a separate draft")}

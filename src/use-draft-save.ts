@@ -22,7 +22,12 @@ type Scope = {
 type Check =
   | { kind: "found"; id: string }
   | { kind: "ambiguous" | "unavailable" | "changed" };
+type Pending = { attempted: Draft; result: Check };
 type Receipt = { id: string; revision: number };
+
+function sameDraftText(left: Draft, right: Draft) {
+  return left.recipient === right.recipient && left.subject === right.subject && left.body === right.body;
+}
 
 // Text cannot establish who created a draft. Only offer a matching new plain
 // draft, and read its identity and contents again after explicit selection.
@@ -30,8 +35,7 @@ async function findMatch({ invoke, account, drafts, edit }: Scope) {
   const rows = await readDrafts(invoke, account);
   if (rows.some(row => "account" in row && row.account !== account)) throw Error("mail_storage");
   const known = new Set(drafts.map(row => row.id));
-  const matches = rows.filter(row => !known.has(row.id) && row.recipient === edit.recipient &&
-    row.subject === edit.subject && row.body === edit.body);
+  const matches = rows.filter(row => !known.has(row.id) && sameDraftText(row, edit));
   if (!matches.length) return { kind: "missing" } as const;
   const [match] = matches;
   if (matches.length !== 1 || !match.id || match.revision !== 1 || match.gmailReply || match.attachments?.length) {
@@ -44,30 +48,38 @@ export function useDraftSave(scope: Scope) {
   const { invoke, account, edit, drafts, draftState, blocked, run,
     setEdit, setDrafts, setDraftState, setError, localMailError } = scope;
   const conflict = needsDraftCopy(draftState);
-  const [check, setCheck] = useState<Check>();
-  useLayoutEffect(() => { setCheck(undefined); }, [account, edit, invoke]);
+  const [pending, setPending] = useState<Pending>();
+  const check = pending?.result;
+  const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
+    ? "edited" as const : check?.kind;
+  const unsaved = draftState === "dirty" || conflict;
+  useLayoutEffect(() => { setPending(undefined); }, [account, edit.id, edit.revision, invoke, unsaved]);
 
-  async function review(current: () => boolean, previous?: Check) {
+  async function review(current: () => boolean, previous?: Pending) {
     if (!current()) return true;
-    const result = await findMatch(scope).catch(() => null);
+    // Compare the original write, even if the author has since changed every field.
+    const attempted = previous?.attempted ?? edit;
+    const result = await findMatch({ ...scope, edit: attempted }).catch(() => null);
     if (!current()) return true;
-    if (!result) setCheck({ kind: "unavailable" });
+    const offered = previous?.result;
+    if (!result) setPending({ attempted, result: { kind: "unavailable" } });
     else if (result.kind === "missing" && !previous) {
-      setCheck(undefined);
+      setPending(undefined);
       return false;
-    } else if (result.kind === "ambiguous") setCheck({ kind: "ambiguous" });
-    else if (result.kind === "missing" || (previous?.kind === "found" && previous.id !== result.id)) {
-      setCheck({ kind: "changed" });
-    } else if (previous?.kind === "found") {
+    } else if (result.kind === "ambiguous") setPending({ attempted, result: { kind: "ambiguous" } });
+    else if (result.kind === "missing" || (offered?.kind === "found" && offered.id !== result.id)) {
+      setPending({ attempted, result: { kind: "changed" } });
+    } else if (offered?.kind === "found") {
+      const { recipient, subject, body } = edit;
       setDrafts(result.rows);
-      setEdit(result.match);
-      setDraftState("clean");
-    } else setCheck({ kind: "found", id: result.id });
+      setEdit({ ...result.match, recipient, subject, body });
+      setDraftState(sameDraftText(result.match, edit) ? "clean" : "dirty");
+    } else setPending({ attempted, result: { kind: "found", id: result.id } });
     return true;
   }
 
   function saveDraft(asCopy = false, separate = false) {
-    if (blocked || (draftState !== "dirty" && !conflict) || asCopy !== conflict || separate !== Boolean(check)) return;
+    if (blocked || !unsaved || asCopy !== conflict || separate !== Boolean(check)) return;
     void run(async current => {
       const { recipient, subject, body } = edit;
       const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
@@ -110,9 +122,9 @@ export function useDraftSave(scope: Scope) {
   }
 
   function checkSaved() {
-    if (blocked || !check) return;
-    void run(async current => { await review(current, check); });
+    if (blocked || !pending) return;
+    void run(async current => { await review(current, pending); });
   }
 
-  return { saveDraft, check, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
+  return { saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
 }
