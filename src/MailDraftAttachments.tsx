@@ -1,10 +1,13 @@
 import { type ComponentType, type Ref, useId } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
+import type { AttachmentIntent } from "./mail-draft-attachment-check";
 import { draftAttachmentLabels } from "./mail-attachment-names";
 
-export type DraftAttachmentChange = (target: { account: string; id: string; revision: number }) =>
-  Promise<{ changed: boolean; revision?: number }>;
+export type DraftAttachmentChange = {
+  intent: AttachmentIntent;
+  run(target: { account: string; id: string; revision: number }): Promise<{ changed: boolean; revision?: number }>;
+};
 
 type Controls = {
   draft: Draft;
@@ -22,7 +25,9 @@ export function MailDraftAttachments({ draft, actionRef, disabled, onChange, inv
   const multiple = files.length > 1;
   return <>
     <button className="ui-button" type="button" ref={actionRef} disabled={disabled}
-      onClick={event => onChange(event.currentTarget, target => invoke({ kind: "pickAttachment", ...target }))}>
+      onClick={event => onChange(event.currentTarget, {
+        intent: { kind: "pick" }, run: target => invoke({ kind: "pickAttachment", ...target }),
+      })}>
       {t("Add attachment")}
     </button>
     {files.map((file, index) => {
@@ -32,9 +37,10 @@ export function MailDraftAttachments({ draft, actionRef, disabled, onChange, inv
         <button className="ui-button" type="button" disabled={disabled}
           aria-label={multiple ? remove + " " + file.name + file.suffix : undefined}
           aria-describedby={multiple ? detail + "-size" : detail}
-          onClick={event => onChange(event.currentTarget, target => invoke({
-            kind: "removeAttachment", ...target, attachment: file.id,
-          }))}>{remove}</button>
+          onClick={event => onChange(event.currentTarget, {
+            intent: { kind: "remove", id: file.id },
+            run: target => invoke({ kind: "removeAttachment", ...target, attachment: file.id }),
+          })}>{remove}</button>
       </div>;
     })}
   </>;

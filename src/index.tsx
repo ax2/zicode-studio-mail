@@ -24,6 +24,7 @@ import { MailDraftDeleteButton } from "./MailDraftDeleteButton";
 import {MailDelivery} from "./MailDelivery";
 import { MailDraftList } from "./MailDraftList";
 import { MailDraftAttachments, type DraftAttachmentChange, type SampleDraftControl } from "./MailDraftAttachments";
+import { type AttachmentRefresh, attachmentWarning } from "./mail-draft-attachment-check";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
@@ -34,7 +35,6 @@ import { MailSettings, useMailPreferences } from "./MailSettings";
 import { defaultDirectory, type MailDirectory, type MailDirectoryChange, type MailSource, updateDirectoryPreference } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
 export type Invoke = StudioInvoke<Record<string, unknown>>;
-type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
 export type MailPane = "inbox" | "search" | "drafts";
@@ -88,6 +88,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [busy,setBusy]=useState(true),[error,setError]=useState("");
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
+  const [attachmentNotice, setAttachmentNotice] = useState("");
   const lock=useRef(true);
   const source = useRef<MailSource | null>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -152,6 +153,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     const requestSource = source.current;
     const isCurrent = () => source.current === requestSource;
     lock.current=true;setBusy(true);setError("");
+    setAttachmentNotice("");
     try{await fn(isCurrent)}catch(e){
       if (!isCurrent()) return;
       if(onError){onError(e);return}
@@ -207,6 +209,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     lock.current = true;
     setBusy(true);
     setError("");
+    setAttachmentNotice("");
     setView("mail");
     setPane("inbox");
     setAccounts([]);
@@ -449,7 +452,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       setDrafts(rows);
       setEdit(draft ?? blank());
       setAttachmentRefresh(null);
-      if (target.receiptError && (!draft || draft.revision === target.revision)) setError(target.receiptError);
+      setAttachmentNotice(attachmentWarning(target, edit, draft));
     } catch {
       if (isCurrent()) setAttachmentRefresh(target);
     }
@@ -459,17 +462,18 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     const target = {account, id: edit.id, revision: edit.revision};
     let result: {changed: boolean; revision?: number};
     try {
-      result = await changeFile(target);
+      result = await changeFile.run(target);
       if (typeof result?.changed !== "boolean") throw Error("mail_storage");
     } catch (reason) {
       if (!isCurrent()) return;
       if (attachmentPreWriteErrors.has(String(reason).replace(/^Error:\s*/, ""))) throw reason;
       // Recover from the saved draft. Repeating the attachment action could open a second picker or write again.
-      await readDraftAttachments({...target, receiptError: localMailError(reason)}, isCurrent);
+      await readDraftAttachments({ ...target, intent: changeFile.intent,
+        receiptError: localMailError(reason), conflict: isDraftConflict(reason) }, isCurrent);
       return;
     }
     if (result.changed && isCurrent()) {
-      await readDraftAttachments({...target, revision: result.revision ?? target.revision + 1}, isCurrent);
+      await readDraftAttachments({ ...target, intent: changeFile.intent, revision: result.revision ?? target.revision + 1 }, isCurrent);
     }
   }
   function startAttachment(button: HTMLButtonElement, changeFile: DraftAttachmentChange) {
@@ -685,6 +689,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <MailDraftAttachments draft={edit} disabled={dirty} invoke={invoke}
         actionRef={addAttachmentButton} onChange={startAttachment} />
     </div>}
+    {attachmentNotice && <p role="alert">{attachmentNotice}</p>}
     {isolated && savedDraftReady && SampleDraftFile && <SampleDraftFile account={account} draft={edit}
       disabled={dirty} actionRef={addAttachmentButton} onChange={startAttachment} />}
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
