@@ -1,9 +1,10 @@
-import { initialSignature, MailSignatureEditor, type MailSignatures } from "./MailSignatureEditor";
+import { initialSignature, MailSignatureEditor } from "./MailSignatureEditor";
+import { useSignatureEdit } from "./mail-signature-edit";
 import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
-import { MailPreviewActive } from "./MailAttachments";
+import { MailPreviewActive, MailSamplePreview, type SampleTextPreview } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
 import { MailboxRetryContext, type MailboxRetries, useFolderRefreshPreference } from "./mailbox-refresh";
@@ -15,10 +16,11 @@ import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
 import {MailDelivery} from "./MailDelivery";
+import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
-import { SearchReadSync } from "./SearchReadAction";
+import { MailSampleRead, SearchReadSync, type SampleReadControl } from "./SearchReadAction";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
 import { MailAttachmentBatch } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
@@ -28,10 +30,9 @@ export type Invoke = StudioInvoke<Record<string, unknown>>;
 type AttachmentRefresh = { account: string; id: string; revision: number; receiptError?: string };
 type GmailAuthorization = GmailAccess & { revision: number; loss?: GmailGrantLoss };
 type AlibabaAuthorization = { configured?: boolean; revision: number; readRejected: boolean; connection?: MailConnection };
-type MailPane = "inbox" | "search" | "drafts";
+export type MailPane = "inbox" | "search" | "drafts";
 const blank=():Draft=>({revision:0,recipient:"",subject:"",body:""});
 const localMailErrors: Record<string,string> = {
-  mail_signature_conflict: "Signatures changed in another window. Reopen Mail before saving.",
   mail_attachment_read: "Could not read the selected file. Check its location and permissions.",
   mail_attachment_too_large: "Attachments in one draft can total up to 16 MiB.",
   mail_attachment_missing: "This attachment is no longer in the draft. Reload the draft.",
@@ -65,8 +66,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const refreshRetries = useMemo<MailboxRetries>(() => new Map(), [invoke]);
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
+  const [searchRefresh, setSearchRefresh] = useState<HTMLSpanElement | null>(null);
   const [searchHasResult, setSearchHasResult] = useState(false);
-  const focusPane = useRef<MailPane | null>(null);
+  const focusPane = useRef<MailPane | "draft-start" | null>(null);
   const searchReturnPane = useRef<Exclude<MailPane, "search">>("inbox");
   const preferences = useMailPreferences(preferencesTransport);
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
@@ -98,6 +100,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [alibabaAuthorizations, setAlibabaAuthorizations] = useState(() => new Map<string, AlibabaAuthorization>());
   const [mailActivity,setMailActivity]=useState<{account:string;activity:AlibabaActivity}|null>(null);
   const owner=accounts.find(a=>a.id===account), directory = owner?.directory ?? defaultDirectory;
+  const signatures = useSignatureEdit(owner, invoke, run, saved => {
+    setAccounts(rows => rows.map(row => row.id === account ? { ...row, signatures: saved } : row));
+  });
+  const unsaved = dirty || signatures.changed;
   const changeDirectory = useCallback((change: MailDirectoryChange, clearedGeneration?: number | null, id = account) => {
     const binding = source.current;
     if (!binding || !id) return;
@@ -140,7 +146,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     }finally{if(isCurrent()){lock.current=false;setBusy(false)}}
   }
   function applyAccount(id:string, rows:Draft[] | null, draftId?: string){
-    if(id!==account){setPasswordOwner("");setMailActivity(null)}
+    if (id !== account) {
+      setPasswordOwner("");
+      setMailActivity(null);
+      signatures.reset();
+    }
     const refreshedDraft = draftId ? rows?.find(draft => draft.id === draftId) : undefined;
     setAccount(id);setDrafts(rows ?? []);setDraftsUnavailable(rows === null);setEdit(refreshedDraft ?? { ...blank(), body: initialSignature(accounts.find(row => row.id === id), "newMessage") });
     setDraftState("clean");setAttachmentRefresh(null);
@@ -168,7 +178,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   async function replyFromCache(id:string, create:()=>Promise<Draft>, isCurrent:()=>boolean){
     if(mailBusy || draftsUnavailable || attachmentRefresh || !isCurrent() || !accounts.some(row=>row.id===id && (row.provider==="alibaba"||row.provider==="gmail")))return;
     await run(async()=>{
-      if(!await discard() || !isCurrent())return;
+      if (!await discard(id !== account) || !isCurrent()) return;
       const rows=id===account ? undefined : await invoke<Draft[]>({kind:"drafts",account:id});
       if(!isCurrent())return;
       const draft=await create();
@@ -187,6 +197,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     setView("mail");
     setPane("inbox");
     setAccounts([]);
+    signatures.reset();
     setAccount("");
     setDrafts([]);
     setEdit(blank());
@@ -243,11 +254,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     } else button.focus({ preventScroll: true });
   }, [view, workspaceActive]);
   useEffect(()=>{
-    if(!dirty)return;
+    if(!unsaved)return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""};
     window.addEventListener("beforeunload",warn);
     return()=>window.removeEventListener("beforeunload",warn);
-  },[dirty]);
+  },[unsaved]);
   useEffect(()=>{
     if(busy||mailBusy||!edit.id||focusReply.current!==edit.id)return;
     const timer=setTimeout(()=>{
@@ -282,12 +293,17 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (next && doc.activeElement !== next) next.focus();
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   useLayoutEffect(() => {
-    if (busy || view !== "mail" || focusPane.current !== pane) return;
+    const opening = focusPane.current === "draft-start";
+    if (busy || view !== "mail" || (opening ? "drafts" : focusPane.current) !== pane) return;
     focusPane.current = null;
     if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") {
-      composeBody.current?.focus();
-      if (!edit.id && !dirty) composeBody.current?.setSelectionRange(0, 0);
+      const body = composeBody.current;
+      if (body && (opening || (!edit.id && !dirty))) {
+        body.setSelectionRange(0, 0);
+        body.scrollTop = 0;
+      }
+      body?.focus();
     }
   });
 
@@ -303,15 +319,13 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
 
   const openInbox = useCallback(() => setPane("inbox"), []);
-  const discard=async()=>!dirty||await window.confirm(t("Discard unsaved draft changes?"));
-  function saveSignatures(value: MailSignatures) {
-    void run(async isCurrent => {
-      const result = await invoke<{ revision: number }>({ kind: "writeSignatures", account, ...value });
-      if (!isCurrent()) return;
-      if (result?.revision !== value.revision + 1) throw Error("mail_storage");
-      setAccounts(rows => rows.map(row => row.id === account
-        ? { ...row, signatures: { ...value, revision: result.revision } } : row));
-    });
+  async function discard(leavingAccount = false) {
+    if (leavingAccount && signatures.changed) {
+      return window.confirm(t(dirty
+        ? "Discard unsaved draft and signature changes?"
+        : "Discard unsaved signature changes?"));
+    }
+    return !dirty || window.confirm(t("Discard unsaved draft changes?"));
   }
   function startNewDraft() {
     if (draftBlocked || mailBusy) return;
@@ -328,7 +342,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     if (!target || id === account || accountSwitchBlocked) return false;
     let switched = false;
     await run(async isCurrent => {
-      if (!await discard() || !isCurrent()) return;
+      if (!await discard(true) || !isCurrent()) return;
       const next = target.directory?.expanded === false ? { ...change, expanded: true } : change;
       await load(id, isCurrent, undefined, next);
       switched = isCurrent();
@@ -368,7 +382,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       return;
     }
     void run(async isCurrent => {
-      if (!await discard() || !isCurrent()) return;
+      if (!await discard(true) || !isCurrent()) return;
       await load(id, isCurrent);
       if (isCurrent()) open();
     });
@@ -385,7 +399,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   const { manageAccount, addManagedAccount } = mailAccountActions({
     source: () => source.current, accounts, setAccounts, account, gmail: gmailTransport, alibaba: transport,
-    run, discard, load, changeDirectory, invalidateConnection: invalidateManagedConnection,
+    run, discard: () => discard(true), load, changeDirectory, invalidateConnection: invalidateManagedConnection,
     setFeedback: setAccountFeedback, setError, localMailError,
   });
   function change(key:"recipient"|"subject"|"body", value:string) {
@@ -394,7 +408,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   function selectDraft(draft: Draft) {
     void run(async isCurrent => {
-      if (!await discard() || !isCurrent()) return;
+      const accepted = await discard();
+      if (!isCurrent()) return;
+      if (inWorkspace && pane === "drafts") focusPane.current = accepted ? "draft-start" : "drafts";
+      if (!accepted) return;
       if (conflict) return load(account, isCurrent, draft.id);
       setEdit(draft);
       setDraftState("clean");
@@ -619,13 +636,14 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
       onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
-      sharedSurface={searchInInbox ? searchTargets : undefined} onReadingChange={setSearchHasResult}/>}
+      sharedSurface={searchInInbox ? searchTargets && { ...searchTargets, refresh: searchRefresh } : undefined} onReadingChange={setSearchHasResult}/>}
     </MailPreviewActive.Provider>
     </div>
     <div className="mail-workspace-inbox" hidden={!showInbox && !searchActive}>
     <MailPreviewActive.Provider value={workspaceActive && view === "mail" && showInbox}>
     <MailSearchSurface.Provider value={searchInInbox ? {
       active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
+      setRefreshTarget: setSearchRefresh,
     } : null}>
     <MailboxRetryContext.Provider value={refreshRetries}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
@@ -634,7 +652,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         focusPane.current = "drafts";
         setPane("drafts");
         navigationTarget.ownerDocument.dispatchEvent(new CustomEvent("zicode:function-area-request", { detail: { open: false } }));
-      } : undefined} draftsActive={pane === "drafts"}
+      } : undefined} activePane={inWorkspace ? pane : "inbox"}
       onSelect={switchAccount} onChange={(id, change) => changeDirectory(change, undefined, id)}
       connection={({ id, provider }) => {
         const grant = gmailAuthorizations.get(id), credential = alibabaAuthorizations.get(id);
@@ -666,14 +684,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
     </fieldset>}
     {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
-    {owner && <MailSignatureEditor key={account} owner={owner} onSave={saveSignatures} />}
+    {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} />}
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
-    <div className="mail-list">{!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
+    <MailDraftList key={drafts.length ? "drafts-" + account : "no-drafts"} drafts={drafts} selected={edit.id} disabled={recoveringAttachments} onSelect={selectDraft}>
+    {!inWorkspace && <button className="ui-button" type="button" disabled={recoveringAttachments} onClick={startNewDraft}>{t("New draft")}</button>}
     <button className="ui-button" type="button" ref={reloadDraftButton} onClick={()=>void run(async isCurrent=>{
       if (attachmentRefresh) await readDraftAttachments(attachmentRefresh, isCurrent);
       else if(await discard()) await load(account,isCurrent,edit.id);
     })}>{t(attachmentRefresh ? "Reload draft attachments" : "Reload drafts")}</button>
-    {drafts.map(d=><button className="ui-button" key={d.id} type="button" disabled={recoveringAttachments} aria-pressed={edit.id===d.id} onClick={()=>selectDraft(d)}>{d.subject||d.recipient||t("Untitled draft")}</button>)}</div>
+    </MailDraftList>
     {attachmentRefresh&&<p role="alert">{t(attachmentRefresh.receiptError
       ? "Could not confirm the attachment change. Reload the draft attachments to continue."
       : "Attachment change saved. Reload the draft attachments to continue.")}</p>}
@@ -720,7 +739,7 @@ function MailLayoutControls({ layout, onChange }: {
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
   batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
-  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean } = {}) {
+  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl } = {}) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
@@ -728,7 +747,11 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
   function render() {
     const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated}/>;
     const workspace = batch?.workspace();
-    root?.render(workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail);
+    const content = workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail;
+    const preview = options.isolated === true && options.previewSampleText
+      ? <MailSamplePreview.Provider value={options.previewSampleText}>{content}</MailSamplePreview.Provider> : content;
+    root?.render(options.isolated === true && options.sampleRead
+      ? <MailSampleRead.Provider value={options.sampleRead}>{preview}</MailSampleRead.Provider> : preview);
   }
   return {
     renderNavigation(el:HTMLElement){

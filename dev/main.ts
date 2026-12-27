@@ -2,6 +2,8 @@ import { setupMailApp, type Invoke } from "../src";
 import { setLocale } from "@zicode/studio-sdk";
 import { provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
+import { previewSampleText } from "./sample-attachments";
+import { sampleReadControl } from "./sample-read-actions";
 
 const native = import.meta.env.MODE === "native";
 const zh = new URLSearchParams(location.search).get("lang") !== "en";
@@ -24,8 +26,8 @@ const local: Invoke = native ? async request => {
   return result.data;
 } : memoryMail();
 
-const app = setupMailApp(withSamples(local), provider(false), provider(true),
-  undefined, undefined, undefined, { isolated: true });
+const app = setupMailApp(withSamples(local), provider(false, local), provider(true, local),
+  undefined, undefined, undefined, { isolated: true, previewSampleText, sampleRead: sampleReadControl(local, zh) });
 app.renderNavigation(document.getElementById("directory")!);
 app.renderContent(document.getElementById("app")!);
 import.meta.hot?.dispose(() => app.destroy());

@@ -42,8 +42,8 @@ it.each(["gmail", "alibaba"] as const)("applies saved, restarted and restored se
       case "drafts": return [];
       case "readPreferences": return savedPreferences;
       case "writePreferences": {
-        savedPreferences = { autoMarkRead: request.autoMarkRead === true, autoDownloadMessageBody: request.autoDownloadMessageBody === true,
-          pageSize: Number(request.pageSize), showMessageSnippet: request.showMessageSnippet === true };
+        const { kind, ...patch } = request;
+        savedPreferences = { ...savedPreferences, ...patch };
         return savedPreferences;
       }
       default: throw Error("Unexpected local operation");
@@ -222,10 +222,11 @@ function managementFixture(provider: "gmail" | "alibaba", failed = false) {
       case "accounts": return [accountId, peerId].map(id => ({ id, provider, address: `${id}@example.test` }));
       case "drafts": return [];
       case "readPreferences": return saved;
-      case "writePreferences":
-        saved = { autoMarkRead: Boolean(request.autoMarkRead), autoDownloadMessageBody: Boolean(request.autoDownloadMessageBody),
-          showMessageSnippet: Boolean(request.showMessageSnippet), pageSize: Number(request.pageSize) };
+      case "writePreferences": {
+        const { kind, ...patch } = request;
+        saved = { ...saved, ...patch };
         return saved;
+      }
       default: throw Error("Unexpected local mail operation");
     }
   });

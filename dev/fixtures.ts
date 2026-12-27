@@ -1,5 +1,7 @@
 import type { Invoke } from "../src";
 import type { SearchFilters } from "../src/MailSearchViews";
+import { sampleAttachments } from "./sample-attachments";
+import { applySampleRead } from "./sample-read";
 
 export const accounts = [
   { id: "demo-a", address: "editor@example.test", provider: "alibaba" },
@@ -19,7 +21,7 @@ function messages(account: string) {
   if (!owner) return [];
   const inbox = samples.map(([name, title, text], index) => ({
     account, provider: owner.provider, address: owner.address, id: String(index + 1), uid: index + 1,
-    sender: name + "@example.test", from: name + "@example.test", senderName: name,
+    sender: name + "@example.test", replyTo: name + "@example.test", from: name + "@example.test", senderName: name,
     to: owner.address, subject: title, text, snippet: text, plainText: text,
     date: "2026-12-" + (21 - index), unread: index === 0, folder: "INBOX", epoch: 1,
   }));
@@ -29,22 +31,61 @@ function messages(account: string) {
     inbox.push({ ...inbox[0], folder: "Archive", subject: "Archived note", unread: false,
       text, snippet: text, plainText: text });
   }
-  return inbox;
+  return inbox.map(row => {
+    const attachments = sampleAttachments(row.provider === "gmail" ? { accountId: account, id: row.id }
+      : { accountId: account, folder: row.folder, uidValidity: row.epoch, uid: row.uid });
+    return { ...row, attachments, hasAttachments: attachments.length > 0, hasAttachment: attachments.length > 0 };
+  });
+}
+
+async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[number], forward: boolean) {
+  const { account, provider, address, subject, sender, date, replyTo, text } = message;
+  const active = await local<typeof accounts>({ kind: "accounts" });
+  if (!active.some(row => row.id === account && row.provider === provider && row.address === address)) {
+    throw Error("mail_account_not_found");
+  }
+
+  const prefix = forward ? "Fwd: " : "Re: ";
+  const draft = {
+    recipient: forward ? "" : replyTo,
+    subject: subject.toLowerCase().startsWith(prefix.trim().toLowerCase()) ? subject : prefix + subject,
+    body: forward ? ["", "", "---------- Forwarded message ----------", "From: " + sender, "Date: " + date,
+      "Subject: " + subject, "", ...text.split(/\r\n?|\n/).map(line => "> " + line), ""].join("\n") : "",
+  };
+  // Persist ordinary text only. A fixture cannot create a provider thread or copy attachments.
+  const receipt = await local<{ id: string; revision: number }>({ kind: "save", account, revision: 0, ...draft });
+  if (typeof receipt?.id !== "string" || !receipt.id.trim() || receipt.revision !== 1) throw Error("mail_storage");
+  return { id: receipt.id, revision: receipt.revision, ...draft };
 }
 
 // Only fixed, local samples are readable. No provider credentials or network transport.
-export function provider(gmail: boolean): Invoke {
+export function provider(gmail: boolean, local?: Invoke): Invoke {
   return (async (r: Record<string, unknown>) => {
-    const rows = messages(String(r.accountId)).filter(row => row.folder === (r.folder ?? "INBOX"));
+    const rows = messages(String(r.accountId)).filter(row =>
+      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === (r.folder ?? "INBOX"));
+    const selected = () => rows.find(row => row.account === r.accountId && (gmail
+      ? row.id === r.id : row.epoch === r.uidValidity && row.uid === r.uid));
     switch (r.kind) {
       case "status": return { connected: false, read: false, send: false, modify: false };
       case "credentialStatus": return { enabled: false, configured: false };
       case "cachedFolders": return [{ id: "INBOX", name: "Inbox" }, { id: "Archive", name: "Archive" }];
       case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
-      case "cachedPage": return gmail ? { items: rows, nextCursor: null } : { uidValidity: 1, messages: rows, next: null };
+      case "cachedPage": {
+        const items = local ? await applySampleRead(local, rows) : rows;
+        return gmail ? { items, nextCursor: null } : { uidValidity: 1, messages: items, next: null };
+      }
+      case "replyDraft":
+      case "forwardDraft": {
+        if (!local) throw Error("Offline demo");
+        const source = selected();
+        if (!source) throw Error("mail_cache_empty");
+        return sampleDraft(local, source, r.kind === "forwardDraft");
+      }
       case "cachedBody": {
-        const message = rows.find(row => row.id === String(r.id ?? r.uid) && (gmail || row.epoch === r.uidValidity));
-        return message ? { ...message, summary: message, attachments: [] } : null;
+        const row = selected();
+        if (!row) return null;
+        const [message] = local ? await applySampleRead(local, [row]) : [row];
+        return { ...message, summary: message };
       }
       default: throw Error("Offline demo");
     }
@@ -68,7 +109,7 @@ export function withSamples(local: Invoke): Invoke {
         .filter(row => !filters?.start || row.date >= filters.start)
         .filter(row => !filters?.end || row.date <= filters.end)
         .filter(row => [row.sender, row.subject, row.text].join(" ").toLowerCase().includes(term));
-      return { items, more: false };
+      return { items: await applySampleRead(local, items), more: false };
     }
     if (r.kind === "starredSearch") {
       const account = String(r.account);
@@ -79,7 +120,7 @@ export function withSamples(local: Invoke): Invoke {
           && item.epoch === (gmail ? 0 : row.epoch));
         return star && (r.pending || star.starred) ? [{ ...row, starred: star.starred }] : [];
       });
-      return { items: items.slice(Number(r.offset)), more: false };
+      return { items: await applySampleRead(local, items.slice(Number(r.offset))), more: false };
     }
     return local(r);
   }) as Invoke;
