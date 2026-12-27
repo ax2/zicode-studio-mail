@@ -4,6 +4,7 @@ import { MailImageContext } from "./mail-body-images";
 import { MailLinkContext } from "./MailLinkReview";
 import { MailPaneSizing, MailSidebarDivider, ResetMailPaneSizes } from "./MailPaneSizing";
 import { MailWorkspaceActions } from "./MailWorkspaceActions";
+import { useDraftAlertScroll } from "./use-draft-alert-scroll";
 import { MailPreviewActive, MailSamplePreview, type SampleTextPreview } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
@@ -95,6 +96,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const settingsId = useId();
   const accountSettingsId = useId();
   const mailBody = useRef<HTMLDivElement>(null);
+  const rememberDraftAction = useDraftAlertScroll(
+    workspaceActive && !!navigationTarget && view === "mail" && pane === "drafts", busy, error,
+  );
   const [connectionRevisions, setConnectionRevisions] = useState(() => new Map<string, number>());
   const [accountFeedback, setAccountFeedback] = useState<{ id: string; message: string; error: boolean } | null>(null);
   const composeBody=useRef<HTMLTextAreaElement>(null);
@@ -144,6 +148,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const reportAlibabaBusy=useCallback((activity:AlibabaActivity)=>setMailActivity({account,activity}),[account]);
   async function run(fn:(isCurrent:()=>boolean)=>Promise<void>, onError?:(error:unknown)=>void) {
     if(lock.current)return;
+    rememberDraftAction(mailBody.current);
     const requestSource = source.current;
     const isCurrent = () => source.current === requestSource;
     lock.current=true;setBusy(true);setError("");
