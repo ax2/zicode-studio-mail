@@ -476,9 +476,9 @@ it("keeps attachments on picker cancellation and removes only the selected saved
   add.focus();
   await act(async()=>fireEvent.click(add));
   expect(document.activeElement).toBe(add);
-  expect(screen.getAllByRole("button",{name:"Remove attachment"})).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Remove attachment first.bin" })).toBeTruthy();
   expect(calls.map(request => request.kind)).toEqual(["accounts", "drafts", "pickAttachment"]);
-  const remove = screen.getAllByRole("button", { name: "Remove attachment" })[1];
+  const remove = screen.getByRole("button", { name: "Remove attachment second.bin" });
   remove.focus();
   await act(async()=>fireEvent.click(remove));
   expect(calls.find(request=>request.kind==="removeAttachment")).toEqual({kind:"removeAttachment",account:"a",id:"d",revision:4,attachment:"second"});

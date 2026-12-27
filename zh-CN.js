@@ -291,6 +291,7 @@ export default {
   "Attachment change saved. Reload the draft attachments to continue.": "附件变更已保存。请重新载入草稿附件后继续。",
   "Could not confirm the attachment change. Reload the draft attachments to continue.": "无法确认附件变更结果。请重新载入草稿附件后继续。",
   "Remove attachment": "移除附件",
+  "Unnamed attachment": "未命名附件",
   "Gmail": "Gmail 邮箱",
   "Local drafts only. No mailbox is connected.": "当前仅支持本地草稿，尚未连接邮箱。",
   "Manage mail accounts": "账号管理",
