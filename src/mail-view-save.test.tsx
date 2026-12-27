@@ -46,7 +46,10 @@ it.each([true, false])("recovers a lost save receipt from the same account witho
   expect(invoke.mock.calls).toEqual([[list], [save], [list]]);
   expect(screen.getByLabelText<HTMLSelectElement>("Saved searches").value).toBe(view.id);
   expect(screen.getByRole("status").textContent).toContain("same name and filters");
-  expect(within(screen.getByRole("region", { name: "Saved filters" })).getByText(filters.sender)).toBeTruthy();
+  const preview = within(screen.getByRole("region", { name: /^Saved (?:mail )?filters$/ }));
+  for (const text of ["Inbox", filters.sender, filters.start, filters.end]) {
+    expect(preview.getByText(text)).toBeTruthy();
+  }
   expect(onApply).not.toHaveBeenCalled();
   await click("Run saved search");
   expect(onApply).toHaveBeenCalledExactlyOnceWith(filters);
