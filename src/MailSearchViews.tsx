@@ -61,14 +61,15 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const toggle = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    setOpen(false);
-    setBusy(false);
+    // Drop the previous account's editor and recovery state before accepting another request.
     setMode(undefined);
     setName("");
     setError(undefined);
     setRecovered(false);
     setSelected("");
     setSaved({ views: [] });
+    setOpen(false);
+    setBusy(false);
     return () => { pending.current = null; };
   }, [account, invoke]);
   useLayoutEffect(() => {

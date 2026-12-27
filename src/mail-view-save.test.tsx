@@ -152,3 +152,36 @@ it.each(["saving", "checking"])("ignores a late response after switching account
   expect(screen.queryByLabelText("View name")).toBeNull();
   expect(screen.queryByText(view.name)).toBeNull();
 });
+
+it("keeps a later check active when returning to the same host and account", async () => {
+  let finishOld!: (response: unknown) => void;
+  let finishNew!: (response: unknown) => void;
+  const old = new Promise(resolve => { finishOld = resolve; });
+  const current = new Promise(resolve => { finishNew = resolve; });
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [] }).mockRejectedValueOnce(Error("mail_storage"))
+    .mockReturnValueOnce(old).mockResolvedValueOnce({ views: [] })
+    .mockRejectedValueOnce(Error("mail_storage")).mockReturnValueOnce(current);
+  const alternate = vi.fn().mockResolvedValue({ views: [] });
+  const { app, form, onApply } = await setup(invoke);
+  await click("Save");
+  app.rerender(form(alternate));
+  await click(panel);
+  expect(alternate.mock.calls).toEqual([[list]]);
+  expect(screen.queryByLabelText("View name")).toBeNull();
+  app.rerender(form(invoke));
+  await click(panel);
+  await click("Save as view");
+  type("Current notes");
+  await click("Save");
+  expect(invoke).toHaveBeenCalledTimes(6);
+  await act(async () => finishOld({ views: [view] }));
+  expect(field().value).toBe("Current notes");
+  expect(field().disabled).toBe(true);
+  expect(screen.queryByText(view.name)).toBeNull();
+  const latest = { ...view, name: "Current notes", id: "new" };
+  await act(async () => finishNew({ views: [latest] }));
+  expect(screen.getByLabelText<HTMLSelectElement>("Saved searches").value).toBe(latest.id);
+  expect(screen.getByRole("status").textContent).toContain("same name and filters");
+  expect(onApply).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledTimes(6);
+});
