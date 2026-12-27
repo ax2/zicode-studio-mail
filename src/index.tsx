@@ -66,7 +66,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const panePreferences = useMailPanePreferences(preferencesTransport);
   const readingLayout = panePreferences.value.layout;
   const folderRefresh = useFolderRefreshPreference(preferencesTransport);
-  const refreshRetries = useMemo<MailboxRetries>(() => new Map(), [invoke]);
+  const profile = useMemo<{ invoke: Invoke; retries: MailboxRetries }>(
+    () => ({ invoke, retries: new Map() }), [invoke],
+  );
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
   const [searchRefresh, setSearchRefresh] = useState<HTMLSpanElement | null>(null);
@@ -191,7 +193,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     }, reason=>{throw reason});
   }
   useLayoutEffect(() => {
-    const nextSource = { invoke, directories: new Map<string, MailDirectory>(), pendingDirectories: new Map<string, Promise<unknown>>() };
+    const nextSource = { invoke: profile.invoke, directories: new Map<string, MailDirectory>(), pendingDirectories: new Map<string, Promise<unknown>>() };
     source.current = nextSource;
     lock.current = true;
     setBusy(true);
@@ -241,7 +243,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       }
     })();
     return () => { source.current = null; };
-  }, [invoke]);
+  }, [profile, signatures.reset]);
   useLayoutEffect(() => {
     if (workspaceActive && view !== "mail") settingsHeading.current?.focus({ preventScroll: true });
     const target = settingsReturn.current;
@@ -652,7 +654,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       active: searchActive, hasResult: searchHasResult, toggle: toggleSearch, setTargets: setSearchTargets,
       setRefreshTarget: setSearchRefresh,
     } : null}>
-    <MailboxRetryContext.Provider value={refreshRetries}>
+    <MailboxRetryContext.Provider value={profile.retries}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
       navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
       openDrafts={inWorkspace && account ? () => {

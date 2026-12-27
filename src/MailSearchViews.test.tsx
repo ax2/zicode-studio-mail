@@ -179,9 +179,12 @@ it("explains a disabled search when filters are collapsed and returns focus to t
   const search = screen.getByRole<HTMLButtonElement>("button", { name: "Search" });
   click(toggle);
   await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-  change("From date", filters.end);
-  expect(search.disabled).toBe(false);
   change("Through date", filters.start);
+  expect(search.disabled).toBe(false);
+  const start = screen.getByLabelText("From date");
+  start.focus();
+  change("From date", filters.end);
+  expect(document.activeElement).toBe(start);
   const end = screen.getByLabelText("Through date");
   expect(end.getAttribute("aria-invalid")).toBe("true");
   expect(end.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);

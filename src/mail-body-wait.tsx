@@ -7,8 +7,11 @@ const noticeDelay = 350;
 
 export function useMailBodyWait(invoke: Invoke, account: string) {
   const [waiting, setWaiting] = useState<{ cancel: () => void } | null>(null);
-  const active = useRef<typeof waiting>(null);
-  useLayoutEffect(() => () => active.current?.cancel(), [invoke, account]);
+  const active = useRef<{ invoke: Invoke; account: string; cancel: () => void } | null>(null);
+  useLayoutEffect(() => () => {
+    const request = active.current;
+    if (request?.invoke === invoke && request.account === account) request.cancel();
+  }, [invoke, account]);
 
   // Only race the local lookup. The original promise may still finish after
   // the reader has moved on, but cannot resume the provider or update the UI.
@@ -17,7 +20,7 @@ export function useMailBodyWait(invoke: Invoke, account: string) {
     const cancelled = new Promise<typeof cancelledBodyLookup>(resolve => {
       stop = () => resolve(cancelledBodyLookup);
     });
-    const request = { cancel: stop };
+    const request = { invoke, account, cancel: stop };
     active.current = request;
     const timer = window.setTimeout(() => {
       if (active.current === request) setWaiting(request);

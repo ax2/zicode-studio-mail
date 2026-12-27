@@ -209,7 +209,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     setReading(null);
     setAttachmentRefresh(null);
     setDraftError(null);
-  }, [onReadingChange]);
+  }, [focusOnRemoval, openedResult, onReadingChange, setDraftError]);
   const clear=useCallback(()=>{
     resetListFilters();
     setStars(null);
@@ -226,7 +226,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     closeReading();
     setError(false);
     setFailedRefresh(null);
-  },[closeReading, resetListFilters]);
+  }, [closeReading, focusOnRemoval, resetListFilters]);
   const readDirectory = useCallback(async () => {
     if (!directoryInvoke) return;
     const request = ++directoryGeneration.current;
@@ -352,7 +352,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, refreshStars]);
+  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, focusOnRemoval, refreshStars]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;

@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { AlibabaInbox } from "./AlibabaInbox";
 import { GmailInbox } from "./GmailInbox";
 import type { Invoke } from "./index";
+import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -29,6 +30,31 @@ function deferred() {
   const promise = new Promise<unknown>((done, fail) => { resolve = done; reject = fail; });
   return { resolve, reject, promise };
 }
+
+it.each(["account", "profile", "unmount"])("retires the previous lookup on %s change", async change => {
+  const initialProps = { invoke: vi.fn() as Invoke, account: "first" };
+  const hook = renderHook(({ invoke, account }) => useMailBodyWait(invoke, account), { initialProps });
+  const old = deferred();
+  const previous = hook.result.current.read(old.promise);
+  await advance(600);
+  expect(hook.result.current.notice).toBeTruthy();
+  if (change === "unmount") hook.unmount();
+  else hook.rerender({
+    invoke: change === "profile" ? vi.fn() : initialProps.invoke,
+    account: change === "account" ? "second" : initialProps.account,
+  });
+  await act(async () => { await expect(previous).resolves.toBe(cancelledBodyLookup); });
+  if (change === "unmount") return;
+  expect(hook.result.current.notice).toBeNull();
+  const next = deferred();
+  const current = hook.result.current.read(next.promise);
+  await advance(600);
+  await act(async () => old.resolve("late"));
+  expect(hook.result.current.notice).toBeTruthy();
+  await act(async () => next.resolve("current"));
+  await expect(current).resolves.toBe("current");
+  expect(hook.result.current.notice).toBeNull();
+});
 
 const noop = () => {};
 async function setup(gmail: boolean) {

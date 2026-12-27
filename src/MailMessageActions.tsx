@@ -142,7 +142,7 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
 export function MailDraftWarning({ message }: { message: string }) {
   const warning = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
-    warning.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (message) warning.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [message]);
   return <p className="mail-draft-warning" role="alert" ref={warning}>{message}</p>;
 }

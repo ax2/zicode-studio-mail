@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import type { MailSignatures } from "./MailSignatureEditor";
@@ -29,10 +29,10 @@ export function useSignatureEdit(owner: MailAccount | undefined, invoke: Invoke,
   const saved = owner?.signatures ?? empty;
   const changed = edit !== null && different(edit, saved);
 
-  function reset() {
+  const reset = useCallback(() => {
     setEdit(null);
     setReview(null);
-  }
+  }, []);
 
   async function reload(current: Current) {
     if (!owner || !edit || !current()) return;
