@@ -2,7 +2,7 @@ import { MailStar } from "./MailStars";
 import { MailSearchRefresh } from "./MailSearchRefresh";
 import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
-import { SearchReadAction } from "./SearchReadAction";
+import { SearchReadAction, useSearchReadSnapshot } from "./SearchReadAction";
 import { useAutomaticBodyDownload } from "./mail-body-download";
 import { useAutoRead } from "./mail-auto-read";
 import { useSearchDraft } from "./use-search-draft";
@@ -281,11 +281,13 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     }
   }, [folder, folders, clear]);
   const refreshStars = useRefreshMailStars();
+  const captureReads = useSearchReadSnapshot(active);
   const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement, view?: SearchFilters, starMode = stars) => {
     const criteria = view ?? (filtered || (!query.trim() && folder) ? { ...filters, folder } : null);
     if ((criteria || starMode) && !scope) return;
     requestedOffset.current = start;
     const version = ++searchGeneration.current;
+    const applyReads = captureReads(scope);
     refreshRetryInFlight.current = background && Boolean(button);
     setBusy(true);
     setError(false);
@@ -333,10 +335,12 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       if (focusOwner && focusOwner.ownerDocument.activeElement === focusOwner) focusOnRemoval.current = focusOwner;
       setFailedRefresh(null);
       const confirmed = receipts.current;
-      setPage(confirmed?.length ? { ...results, items: results.items.map(hit => {
+      const accepted = confirmed?.length ? { ...results, items: results.items.map(hit => {
         const receipt = confirmed.find(row => isSameMessage(row.selected, hit));
         return receipt ? { ...hit, unread: receipt.unread } : hit;
-      }) } : results);
+      }) } : results;
+      setPage(accepted);
+      applyReads?.(accepted.items);
       setOffset(nextOffset);
     } catch {
       if (version === searchGeneration.current) {
@@ -352,7 +356,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, focusOnRemoval, refreshStars]);
+  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, focusOnRemoval, refreshStars, captureReads]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;

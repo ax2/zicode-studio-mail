@@ -451,7 +451,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   useSearchReadChange((ref, unread) => {
     if (ref.accountId !== id || !("uid" in ref) || (ref.folder ?? "INBOX") !== folder) return;
     applyReadState(ref.uidValidity, [ref.uid], unread);
-  });
+  }, !busy && page ? { account: id, provider: "alibaba", folder, epoch: page.uidValidity, items: page.messages } : null);
   function manage(action: MailManagementAction, uids: number[]) {
     if (!page || !canReadFromServer || lock.current) return;
     autoRead.cancel();

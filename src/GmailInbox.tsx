@@ -575,7 +575,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }
   useSearchReadChange((ref, unread) => {
     if (ref.accountId === id && "id" in ref) applyReadState([ref.id], unread);
-  });
+  }, !busy && page ? { account: id, provider: "gmail", folder: label, items: page.items } : null);
   function manage(action: MailManagementAction, ids: string[]) {
     if (!grant.modify || operation.current) return;
     autoRead.cancel();
