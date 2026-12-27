@@ -36,7 +36,7 @@ export function memoryReadFlags() {
   };
 }
 
-export async function setSampleRead(local: Invoke, messages: MessageRef[], unread: boolean) {
+function sampleChange(messages: MessageRef[], unread: boolean) {
   const first = messages[0];
   if (!first) throw Error("mail_invalid");
   const account = first.accountId;
@@ -50,24 +50,38 @@ export async function setSampleRead(local: Invoke, messages: MessageRef[], unrea
     throw Error("mail_invalid");
   });
   const action = { kind: "set", folder, epoch, ids, unread } as const;
-  const expected = checked(account, action);
+  return { account, action, expected: checked(account, action) };
+}
+
+function confirms(expected: Flag[], saved: Flag[]) {
+  return expected.every(row => saved.some(flag => flag && same(flag, row) && flag.unread === row.unread));
+}
+
+export async function setSampleRead(local: Invoke, messages: MessageRef[], unread: boolean) {
+  const { account, action, expected } = sampleChange(messages, unread);
   const saved = await local<Flag[]>({ kind: "sampleRead", account, action });
-  if (!Array.isArray(saved) || saved.length !== expected.length ||
-    !expected.every(row => saved.some(flag => flag && same(flag, row) && flag.unread === unread))) {
+  if (!Array.isArray(saved) || saved.length !== expected.length || !confirms(expected, saved)) {
     throw Error("mail_storage");
   }
 }
 
+async function readFlags(local: Invoke, account: string) {
+  const flags = await local<Flag[]>({ kind: "sampleRead", account, action: { kind: "list" } });
+  if (!Array.isArray(flags) || !flags.every((row, i) => row?.account === account &&
+    typeof row.unread === "boolean" && isSample(account, row.folder, row.epoch, row.id) &&
+    !flags.slice(0, i).some(previous => same(previous, row)))) throw Error("mail_storage");
+  return flags;
+}
+
+export async function checkSampleRead(local: Invoke, messages: MessageRef[], unread: boolean) {
+  // Only stored flags can confirm the state. The fixture defaults are not evidence.
+  const { account, expected } = sampleChange(messages, unread);
+  return confirms(expected, await readFlags(local, account));
+}
+
 export async function applySampleRead<T extends Sample>(local: Invoke, items: T[]) {
   const accounts = [...new Set(items.map(item => item.account))];
-  const all = await Promise.all(accounts.map(async account => {
-    const flags = await local<Flag[]>({ kind: "sampleRead", account, action: { kind: "list" } });
-    if (!Array.isArray(flags) || !flags.every((row, i) => row?.account === account &&
-      typeof row.unread === "boolean" && isSample(account, row.folder, row.epoch, row.id) &&
-      !flags.slice(0, i).some(previous => same(previous, row)))) throw Error("mail_storage");
-    return flags;
-  }));
-  const flags = all.flat();
+  const flags = (await Promise.all(accounts.map(account => readFlags(local, account)))).flat();
   return items.map(item => {
     const key = item.provider === "gmail" ? { ...item, folder: "", epoch: 0 } : item;
     const flag = flags.find(row => same(row, key));

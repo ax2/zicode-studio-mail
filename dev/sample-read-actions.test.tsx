@@ -126,3 +126,43 @@ it.each([false, true])("needs both explicit isolation and a local control (isola
   expect(screen.queryByRole("button", { name: /Mark sample/ })).toBeNull();
   expect(button("Mark as read").hasAttribute("disabled")).toBe(true);
 });
+
+const check = "Check local read status";
+
+it.each(["selection", "search"])("recovers a committed %s change with just one explicit local read", async source => {
+  const memory = memoryMail();
+  const calls: string[] = [];
+  const local = (async (request: Record<string, unknown>) => {
+    const result = await memory(request);
+    if (request.kind === "sampleRead") {
+      const action = (request.action as { kind: string }).kind;
+      calls.push(action);
+      if (action === "set") throw Error("mail_storage");
+    }
+    return result;
+  }) as Invoke;
+  const providerCalls = await launch(local);
+  if (source === "selection") {
+    for (const title of ["设计评审安排", "Offline workspace"]) fireEvent.click(select(title));
+  } else {
+    await click("Search");
+    fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "Editorial" } });
+    await click("Search");
+    await click(/^Editorial calendar/);
+    await screen.findByRole("button", { name: "Mark sample as read" });
+  }
+  providerCalls.length = 0;
+  calls.length = 0;
+  await click(source === "selection" ? "Mark samples as unread" : "Mark sample as read");
+  expect(count()).toBe("1 confirmed unread in loaded messages");
+  expect(screen.getByRole("alert").textContent).toMatch(/Could not confirm/);
+  if (source === "selection") expect(select("Offline workspace").checked).toBe(true);
+  expect(calls).toEqual(["set"]);
+  await click(check);
+  expect(screen.queryByRole("button", { name: check })).toBeNull();
+  expect(count()).toBe((source === "selection" ? "3" : "0") + " confirmed unread in loaded messages");
+  if (source === "selection") expect(select("Offline workspace").checked).toBe(false);
+  else expect(within(button(/^Editorial calendar/)).getByText("Read")).toBeTruthy();
+  expect(calls).toEqual(["set", "list"]);
+  expect(providerCalls).toEqual([]);
+});
