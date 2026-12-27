@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isImeComposing, t } from "@zicode/studio-sdk";
 import type { Draft } from "./index";
+import { draftLabel, draftNumber, draftPositions } from "./mail-draft-labels";
 
 export function MailDraftList({ drafts, selected, disabled, onSelect, children }: {
   drafts: Draft[];
@@ -14,6 +15,8 @@ export function MailDraftList({ drafts, selected, disabled, onSelect, children }
   const list = useRef<HTMLUListElement>(null);
   const reveal = useRef<string | undefined>(undefined);
   const id = useId();
+  const untitled = t("Untitled draft");
+  const positions = useMemo(() => draftPositions(drafts, untitled), [drafts, untitled]);
   const term = query.trim().toLowerCase();
   const results = useMemo(() => term ? drafts.filter(draft =>
     [draft.subject, draft.recipient, draft.body].some(text => text.toLowerCase().includes(term))) : drafts,
@@ -74,15 +77,17 @@ export function MailDraftList({ drafts, selected, disabled, onSelect, children }
     </div>}
     {results.length > 0 && <ul ref={list} className="mail-draft-results" aria-label={t("Local drafts folder")}>
       {results.map((draft, index) => {
-        const subject = draft.subject.trim();
-        const recipient = draft.recipient.trim();
-        const title = subject || recipient || t("Untitled draft");
-        const description = subject && recipient ? id + "-" + index : undefined;
+        const { title, detail } = draftLabel(draft, untitled);
+        const number = draftNumber(positions.get(draft));
+        const description = detail ? id + "-" + index : undefined;
         return <li key={draft.id}>
           <button type="button" className="ui-button" disabled={disabled} aria-pressed={selected === draft.id}
-            aria-label={title} aria-describedby={description} onClick={() => onSelect(draft)}>
-            <bdi translate="no" title={title}>{title}</bdi>
-            {description && <bdi translate="no" id={description} title={recipient}>{recipient}</bdi>}
+            aria-label={number ? title + " · " + number : title} aria-describedby={description} onClick={() => onSelect(draft)}>
+            <span className="mail-draft-title">
+              <bdi translate="no" title={title}>{title}</bdi>
+              {number && <span className="mail-draft-number">{number}</span>}
+            </span>
+            {description && <bdi translate="no" id={description} title={detail}>{detail}</bdi>}
           </button>
         </li>;
       })}
