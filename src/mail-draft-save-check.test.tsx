@@ -160,14 +160,104 @@ it("allows a separate new draft only when expressly chosen", async () => {
   expect(unload()).toBe(true);
 });
 
-it("never uses an old match after the author edits the text", async () => {
+const keep = "Use matching draft and keep edits";
+
+it.each(["new", "copy"])("continues a verified %s without discarding later edits or writing a duplicate", async kind => {
+  const copying = kind === "copy";
+  const { read, write, local } = await setup(copying ? [original] : []);
+  read.mockResolvedValue(copying ? [match, original] : [match]);
+  await click(copying ? copy : save);
+  expect(button(open)).toBeTruthy();
+  change("Message body", "Revised");
+  change("Recipient", "second@example.test");
+  change("Mail subject", "Updated");
+  expect(screen.queryByRole("button", { name: open })).toBeNull();
+  expect(screen.queryByRole("button", { name: save })).toBeNull();
+  expect(screen.queryByRole("button", { name: copy })).toBeNull();
+  expect(button(keep).getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+  expect(button(separate)).toBeTruthy();
+  expect(unload()).toBe(false);
+  expect(read).toHaveBeenCalledTimes(2);
+  await click(keep);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(button(fields.subject).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByText(/original\.txt|Changing the recipient/)).toBeNull();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "Revised");
+  expect(screen.getByLabelText("Recipient")).toHaveProperty("value", "second@example.test");
+  expect(screen.getByLabelText("Mail subject")).toHaveProperty("value", "Updated");
+  expect(unload()).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+  expect(local.mock.calls.at(-1)?.[0]).toEqual({ kind: "drafts", account: "a" });
+  local.mockResolvedValueOnce({ id: match.id, revision: 2 });
+  await click(save);
+  expect(local).toHaveBeenLastCalledWith({ kind: "save", account: "a", id: match.id, revision: 1,
+    body: "Revised", subject: "Updated", recipient: "second@example.test" });
+  expect(unload()).toBe(true);
+  expect(button(save).disabled).toBe(true);
+});
+
+it("keeps checking the original submission after a read failure and further edits", async () => {
+  const { read, write } = await setup();
+  read.mockRejectedValueOnce(Error("mail_storage")).mockResolvedValue([match]);
+  await click(save);
+  change("Message body", "Later");
+  expect(screen.queryByRole("button", { name: save })).toBeNull();
+  await click(check);
+  expect(button(keep)).toBeTruthy();
+  change("Message body", "Latest");
+  await click(keep);
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "Latest");
+  expect(button(fields.subject).getAttribute("aria-pressed")).toBe("true");
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(write).toHaveBeenCalledOnce();
+  expect(unload()).toBe(false);
+});
+
+it.each([
+  ["missing", []],
+  ["changed", [{ ...match, revision: 2 }]],
+  ["replaced", [{ ...match, id: "another" }]],
+  ["later text", [{ ...match, body: "Later" }]],
+  ["ambiguous", [match, { ...match, id: "another" }]],
+  ["attachment", [{ ...match, attachments: original.attachments }]],
+] as const)("cannot attach later edits to a %s match", async (_, rows) => {
+  const { read, write } = await setup();
+  read.mockResolvedValueOnce([match]).mockResolvedValueOnce(rows);
+  await click(save);
+  change("Message body", "Later");
+  await click(keep);
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", "Later");
+  expect(screen.queryByRole("button", { name: save })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
+  expect(button(check)).toBeTruthy();
+  expect(button(separate)).toBeTruthy();
+  expect(unload()).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("saves the later text separately only on explicit selection and shows both drafts", async () => {
+  const { read, write, local } = await setup();
+  read.mockResolvedValueOnce([match]).mockResolvedValueOnce([match, { ...match, body: "Later", id: "separate" }]);
+  write.mockReturnValueOnce(null).mockReturnValueOnce({ id: "separate", revision: 1 });
+  await click(save);
+  change("Message body", "Later");
+  await click(separate);
+  expect(local).toHaveBeenCalledWith({ kind: "save", account: "a", id: undefined, revision: 0, ...fields, body: "Later" });
+  expect(screen.getAllByRole("button", { pressed: false, name: /Weekly/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { pressed: true, name: /Weekly/ })).toHaveLength(1);
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(unload()).toBe(true);
+});
+
+it("clears a pending new draft after explicit discard even if the author writes the same text", async () => {
   const { read, write } = await setup();
   read.mockResolvedValue([match]);
   await click(save);
-  expect(button(open)).toBeTruthy();
-  change("Message body", "Revised");
-  expect(screen.queryByRole("button", { name: open })).toBeNull();
-  expect(unload()).toBe(false);
+  change("Message body", "Later");
+  vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+  await click("New draft");
+  change("Message body", "Later");
+  expect(screen.queryByRole("button", { name: keep })).toBeNull();
   expect(button(save).disabled).toBe(false);
   expect(write).toHaveBeenCalledOnce();
 });
@@ -201,6 +291,8 @@ it.each(["new", "copy"])("restores the read-only check after undoing edits to an
   change("Recipient", "other@example.test");
   change("Message body", fields.body);
   expect(screen.queryByRole("button", { name: open })).toBeNull();
+  expect(button(keep)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: copying ? copy : save })).toBeNull();
   change("Recipient", fields.recipient);
   kept();
   expect(screen.queryByRole("button", { name: copying ? copy : save })).toBeNull();
