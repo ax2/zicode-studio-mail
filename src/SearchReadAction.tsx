@@ -1,29 +1,53 @@
-import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
 import { requireMailConfirmation, type MailManagementReceipt } from "./mail-management-receipt";
 import type { MailSource } from "./mail-directory-state";
+import { applySearchReads, type LoadedReadPage, type ReadHit, sameReadPage } from "./mail-search-read-snapshot";
 import type { Invoke } from "./index";
 
 type Listener = (message: MessageRef, unread: boolean) => void;
 type Grants = ReadonlyMap<string, GmailAccess & { loss?: GmailGrantLoss }>;
 type SyncProps = { gmail: Grants; source: RefObject<MailSource | null> };
-const Inbox = createContext<(SyncProps & { target: RefObject<Listener | null> }) | null>(null);
+const Inbox = createContext<(SyncProps & { target: RefObject<Listener | null>; loaded: RefObject<LoadedReadPage | null> }) | null>(null);
 
 export function SearchReadSync({ children, gmail, source }: SyncProps & { children: ReactNode }) {
   const target = useRef<Listener | null>(null);
-  return <Inbox.Provider value={{ target, gmail, source }}>{children}</Inbox.Provider>;
+  const loaded = useRef<LoadedReadPage | null>(null);
+  return <Inbox.Provider value={{ target, loaded, gmail, source }}>{children}</Inbox.Provider>;
 }
 
 // Keep already mounted inboxes in sync without reloading their current page.
-export function useSearchReadChange(listener: Listener) {
-  const target = useContext(Inbox)?.target;
+export function useSearchReadChange(listener: Listener, page: LoadedReadPage | null) {
+  const { target, loaded } = useContext(Inbox) ?? {};
   useLayoutEffect(() => {
-    if (!target) return;
+    if (!target || !loaded) return;
     target.current = listener;
-    return () => { target.current = null; };
-  }, [target, listener]);
+    loaded.current = page;
+    return () => { target.current = null; loaded.current = null; };
+  }, [target, loaded, listener, page]);
+}
+
+// A local read is weaker than a confirmed edit or a newer folder load. Bind
+// its result to the active search, profile and exact folder page it started on.
+export function useSearchReadSnapshot(active: boolean) {
+  const { target, loaded, source } = useContext(Inbox) ?? {};
+  const session = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    session.current = active ? Symbol() : null;
+    return () => { session.current = null; };
+  }, [active]);
+  return useCallback((scope: string) => {
+    const owner = session.current;
+    const profile = source?.current;
+    const page = loaded?.current;
+    if (!owner || !profile || !page || (scope && page.account !== scope)) return;
+    return (hits: readonly ReadHit[]) => {
+      if (owner !== session.current || profile !== source.current || !target?.current || !sameReadPage(page, loaded.current)) return;
+      applySearchReads(page, hits, target.current);
+    };
+  }, [loaded, source, target]);
 }
 
 export type SampleReadControl = ComponentType<{
