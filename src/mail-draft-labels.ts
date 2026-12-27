@@ -11,6 +11,14 @@ export function draftLabel(draft: Draft, untitled: string) {
   return { title: subject || recipient || untitled, detail: subject ? recipient : "" };
 }
 
+// Group on the same bounded text shown by native confirmations, even for a literal ellipsis.
+export function shortDraftField(text: string) {
+  const value = text.normalize("NFC");
+  if (value.length <= 96) return value;
+  const chars = Array.from(value);
+  return chars.length <= 96 ? value : chars.slice(0, 48).join("") + "…" + chars.slice(-47).join("");
+}
+
 type Position = { index: number; total: number };
 
 // Use the full snapshot. Search, saving and reload can all change the row order.
@@ -18,7 +26,7 @@ export function draftPositions(drafts: Draft[], untitled: string) {
   const groups = new Map<string, Draft[]>();
   for (const draft of drafts) {
     const { title, detail } = draftLabel(draft, untitled);
-    const key = JSON.stringify([title.normalize("NFC"), detail.normalize("NFC")]);
+    const key = JSON.stringify([shortDraftField(title), shortDraftField(detail)]);
     const group = groups.get(key);
     if (group) group.push(draft);
     else groups.set(key, [draft]);
