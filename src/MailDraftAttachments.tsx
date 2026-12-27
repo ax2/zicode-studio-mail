@@ -1,6 +1,7 @@
-import type { ComponentType, Ref } from "react";
+import { type ComponentType, type Ref, useId } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
+import { draftAttachmentLabels } from "./mail-attachment-names";
 
 export type DraftAttachmentChange = (target: { account: string; id: string; revision: number }) =>
   Promise<{ changed: boolean; revision?: number }>;
@@ -15,16 +16,26 @@ type Controls = {
 export type SampleDraftControl = ComponentType<Controls & { account: string }>;
 
 export function MailDraftAttachments({ draft, actionRef, disabled, onChange, invoke }: Controls & { invoke: Invoke }) {
+  const groupId = useId();
+  const remove = t("Remove attachment");
+  const files = draftAttachmentLabels(draft.attachments);
+  const multiple = files.length > 1;
   return <>
     <button className="ui-button" type="button" ref={actionRef} disabled={disabled}
       onClick={event => onChange(event.currentTarget, target => invoke({ kind: "pickAttachment", ...target }))}>
       {t("Add attachment")}
     </button>
-    {draft.attachments?.map(file => <div key={file.id}>
-      {file.name} ({file.size} B) <button className="ui-button" type="button" disabled={disabled}
-        onClick={event => onChange(event.currentTarget, target => invoke({
-          kind: "removeAttachment", ...target, attachment: file.id,
-        }))}>{t("Remove attachment")}</button>
-    </div>)}
+    {files.map((file, index) => {
+      const detail = groupId + "-" + index;
+      return <div key={file.id}>
+        <span id={detail}><bdi translate="no">{file.name}</bdi>{file.suffix} <span id={detail + "-size"}>({file.size} B)</span></span>{" "}
+        <button className="ui-button" type="button" disabled={disabled}
+          aria-label={multiple ? remove + " " + file.name + file.suffix : undefined}
+          aria-describedby={multiple ? detail + "-size" : detail}
+          onClick={event => onChange(event.currentTarget, target => invoke({
+            kind: "removeAttachment", ...target, attachment: file.id,
+          }))}>{remove}</button>
+      </div>;
+    })}
   </>;
 }

@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {t} from "@zicode/studio-sdk";
 import { needsAttachmentReminder } from "./attachment-reminder";
+import { draftAttachmentLabels } from "./mail-attachment-names";
 import {gmailError, type GmailGrantLoss} from "./GmailInbox";
 import {mailError} from "./AlibabaInbox";
 import type {Draft,Invoke} from "./index";
@@ -148,7 +149,9 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
         <dt>{t("Mail subject")}</dt><dd translate="no">{draft.subject||t("No subject")}</dd></dl>
       <DraftPreview text={draft.body}/>
       {Boolean(draft.attachments?.length)&&<ul aria-label={t("Attachments")}>
-        {draft.attachments?.map(file=><li key={file.id} translate="no">{file.name} ({file.size} B)</li>)}
+        {draftAttachmentLabels(draft.attachments).map(file => <li key={file.id}>
+          <bdi translate="no">{file.name}</bdi>{file.suffix} ({file.size} B)
+        </li>)}
       </ul>}
       <button className="ui-button" type="button" disabled={!configured || check !== "ready" || busy} onClick={()=>void submit()}>{t(reminder ? "Send without attachments" : "Confirm and send email")}</button>
       <button className="ui-button" type="button" onClick={event => {
