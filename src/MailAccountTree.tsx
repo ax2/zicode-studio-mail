@@ -100,10 +100,20 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   }, [account.id, active, connection, expanded, invoke, provider]);
 
   useLayoutEffect(() => {
-    if (!active || !folderFocus.current) return;
-    const doc = folderFocus.current.ownerDocument;
-    if (doc.activeElement === doc.body) button.current?.focus();
+    const accountButton = button.current;
+    if (!active || !accountButton) return;
+    const doc = accountButton.ownerDocument;
+    const restoreFolderFocus = folderFocus.current && doc.activeElement === doc.body;
     folderFocus.current = null;
+    if (restoreFolderFocus) accountButton.focus();
+    if (doc.activeElement !== accountButton) return;
+    // The new folder portal mounts after the old branch collapses.
+    const frame = requestAnimationFrame(() => {
+      if (doc.activeElement === accountButton) {
+        accountButton.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [active]);
 
   const knownConnection = connection ?? savedConnection;

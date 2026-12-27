@@ -177,6 +177,37 @@ it("navigates active Portal folders and saved inactive folders with the same key
   expect(clicked).toHaveBeenCalledTimes(2);
 });
 
+it.each(["stay", "before switch", "before paint"])("reveals the active account after the folder portal mounts (focus: %s)", async move => {
+  const mail = fixture();
+  const navigation = document.createElement("aside");
+  document.body.append(navigation);
+  try {
+    mail.mount(navigation);
+    await screen.findByRole("button", { name: "Personal mail Unread" });
+    const tree = within(navigation);
+    const account = tree.getByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" });
+    const drafts = tree.getByRole("button", { name: "Local drafts folder" });
+    const reveal = vi.fn();
+    account.scrollIntoView = reveal;
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    account.focus();
+    await act(async () => {
+      fireEvent.click(account);
+      if (move === "before switch") drafts.focus();
+    });
+    expect(account.ariaCurrent).toBe("true");
+    expect(reveal).not.toHaveBeenCalled();
+    if (move === "before paint") drafts.focus();
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(document.activeElement).toBe(move === "stay" ? account : drafts);
+    if (move === "stay") expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: "nearest", inline: "nearest" });
+    else expect(reveal).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    navigation.remove();
+  }
+});
+
 it("honors draft confirmation on either account or folder switch and keeps the stable folder ID", async () => {
   const mail = fixture();
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
@@ -186,8 +217,11 @@ it("honors draft confirmation on either account or folder switch and keeps the s
   const team = tree.getByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" });
   const subject = screen.getByRole("textbox", { name: "Mail subject" });
   fireEvent.change(subject, { target: { value: "Unsaved subject" } });
+  const reveal = vi.fn();
+  team.scrollIntoView = reveal;
   team.focus();
   await act(async () => fireEvent.click(team));
+  expect(reveal).not.toHaveBeenCalled();
   expect(confirm).toHaveBeenCalledWith("Discard unsaved draft changes?");
   expect(subject).toHaveProperty("value", "Unsaved subject");
   expect(document.activeElement).toBe(team);
