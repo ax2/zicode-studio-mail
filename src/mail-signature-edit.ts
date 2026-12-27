@@ -1,82 +1,95 @@
 import { useCallback, useState } from "react";
 import type { Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
-import type { MailSignatures } from "./MailSignatureEditor";
+import {
+  confirmsSignature, different, emptySignatures, signatureSnapshot, type MailSignatures, type SignatureCheck,
+} from "./mail-signature-snapshot";
 
-const empty: MailSignatures = { revision: 0, newMessage: "", reply: "" };
 type Current = () => boolean;
-type Review = "unavailable" | "compare" | "matched";
-
-function different(a: MailSignatures, b: MailSignatures) {
-  return a.newMessage !== b.newMessage || a.reply !== b.reply;
-}
-
-function latestFor(rows: MailAccount[], owner: MailAccount, revision: number) {
-  if (!Array.isArray(rows)) return;
-  const row = rows.find(item => item?.id === owner.id);
-  if (!row || row.address !== owner.address || row.provider !== owner.provider) return;
-  const saved = row.signatures;
-  if (!saved || !Number.isSafeInteger(saved.revision) || saved.revision <= revision ||
-    typeof saved.newMessage !== "string" || typeof saved.reply !== "string") return;
-  return { revision: saved.revision, newMessage: saved.newMessage, reply: saved.reply };
-}
+type Review = "unchanged" | "compare" | "matched";
 
 export function useSignatureEdit(owner: MailAccount | undefined, invoke: Invoke,
   run: (work: (current: Current) => Promise<void>) => Promise<void>,
   apply: (saved: MailSignatures) => void) {
   const [edit, setEdit] = useState<MailSignatures | null>(null);
+  const [submitted, setSubmitted] = useState<MailSignatures | null>(null);
   const [review, setReview] = useState<Review | null>(null);
-  const saved = owner?.signatures ?? empty;
-  const changed = edit !== null && different(edit, saved);
+  const saved = owner?.signatures ?? emptySignatures;
+  const changed = edit !== null && (different(edit, saved) || (submitted !== null && different(edit, submitted)));
 
   const reset = useCallback(() => {
     setEdit(null);
+    setSubmitted(null);
     setReview(null);
   }, []);
 
-  async function reload(current: Current) {
-    if (!owner || !edit || !current()) return;
-    const rows = await invoke<MailAccount[]>({ kind: "accounts" }).catch(() => []);
+  async function reload(current: Current, check: SignatureCheck) {
+    if (!owner || !current()) return;
+    let rows: MailAccount[];
+    try {
+      rows = await invoke<MailAccount[]>({ kind: "accounts" });
+    } catch {
+      rows = [];
+    }
     if (!current()) return;
-    const latest = latestFor(rows, owner, edit.revision);
+    const latest = signatureSnapshot(rows, owner, check);
     if (!latest) {
-      setReview("unavailable");
+      // Keep the pause on this account even if the user discards the local edit.
+      apply({ ...saved, pendingCheck: check });
+      setSubmitted(submitted ?? edit);
+      setReview(null);
       return;
     }
-    // A signature left untouched by this editor follows the other window's version.
+    apply(latest);
+    setSubmitted(null);
+    if (!edit) return;
+    if (latest.revision === saved.revision && different(edit, latest)) {
+      setReview("unchanged");
+      return;
+    }
+    // Only untouched fields follow the other window. Reverting a submitted change is also an edit.
+    const keep = (field: "newMessage" | "reply") =>
+      edit[field] !== saved[field] || (submitted && edit[field] !== submitted[field]);
     const proposed = {
       revision: latest.revision,
-      newMessage: edit.newMessage === saved.newMessage ? latest.newMessage : edit.newMessage,
-      reply: edit.reply === saved.reply ? latest.reply : edit.reply,
+      newMessage: keep("newMessage") ? edit.newMessage : latest.newMessage,
+      reply: keep("reply") ? edit.reply : latest.reply,
     };
-    apply(latest);
     const needsReview = different(proposed, latest);
     setEdit(needsReview ? proposed : null);
     setReview(needsReview ? "compare" : "matched");
   }
 
   function save() {
-    if (!owner || !edit || !changed || review) return;
+    if (!owner || !edit || !changed || saved.pendingCheck || review === "compare") return;
     void run(async current => {
+      const { revision, newMessage, reply } = edit;
       try {
-        const { revision, newMessage, reply } = edit;
-        const result = await invoke<{ revision: number }>({
+        const result = await invoke({
           kind: "writeSignatures", account: owner.id, revision, newMessage, reply,
         });
         if (!current()) return;
-        if (!Number.isSafeInteger(result?.revision) || result.revision !== edit.revision + 1) throw Error("mail_storage");
-        apply({ newMessage, reply, revision: result.revision });
-        reset();
+        if (confirmsSignature(result, owner.id, edit)) {
+          apply({ newMessage, reply, revision: revision + 1 });
+          reset();
+          return;
+        }
       } catch (reason) {
-        if (String(reason).replace(/^Error:\s*/, "") !== "mail_signature_conflict") throw reason;
-        await reload(current);
+        const code = String(reason).replace(/^Error:\s*/, "");
+        if (code === "mail_invalid") throw reason;
+        if (code === "mail_signature_conflict") return reload(current, "conflict");
       }
+      await reload(current, "uncertain");
     });
   }
 
   return {
-    saved, edit, changed, review, save, reset, setEdit,
-    retry: () => { void run(reload); },
+    saved, edit, changed, review, save, reset,
+    setEdit: (value: MailSignatures) => { setReview(null); setEdit(value); },
+    retry: () => {
+      const check = saved.pendingCheck;
+      if (check) void run(current => reload(current, check));
+    },
     resume: () => { setReview(null); setEdit(edit ?? saved); },
   };
 }

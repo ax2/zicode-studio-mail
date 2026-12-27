@@ -2,11 +2,13 @@ import { useRef } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { MailAccount } from "./MailAccountManagement";
 import type { useSignatureEdit } from "./mail-signature-edit";
+import { useSignatureActionFocus } from "./use-signature-action-focus";
 
-export type MailSignatures = { revision: number; newMessage: string; reply: string };
+export type { MailSignatures } from "./mail-signature-snapshot";
 
 // Only seed newly created drafts. Once inserted this is ordinary editable message text.
 export function initialSignature(account: MailAccount | undefined, kind: "newMessage" | "reply") {
+  if (account?.signatures?.pendingCheck) return "";
   const value = account?.signatures?.[kind];
   return value?.trim() ? "\n\n-- \n" + value : "";
 }
@@ -31,18 +33,31 @@ export function MailSignatureEditor({ owner, state }: {
   const { edit, saved, setEdit, changed, review } = state;
   const value = edit ?? saved;
   const compare = review === "compare";
+  const paused = saved.pendingCheck !== undefined;
+  const { button, remember } = useSignatureActionFocus();
+  function submit() {
+    remember();
+    if (paused) state.retry();
+    else state.save();
+  }
+  const retry = paused && <>
+    <p role="alert">{t(edit ? "Could not check the latest signatures. Your edits are still here."
+      : "Reload saved signatures before using them in new messages or replies.")}</p>
+    <button type="button" className="ui-button" ref={button} onClick={submit}>{t("Reload saved signatures")}</button>
+  </>;
   const first = useRef<HTMLTextAreaElement>(null);
   const reply = useRef<HTMLTextAreaElement>(null);
   return <details className="mail-signature-editor">
     <summary>{t("Email signatures")} <span translate="no">· {owner.address}</span>
+      {paused && <span role="status"> · {t("Automatic signatures paused")}</span>}
       {changed && <span role="status"> · {t("Unsaved signature changes")}</span>}
     </summary>
     {compare ? <>
       <p role="alert">{t("Signatures changed in another window. Review the saved version and your changes.")}</p>
       <SignaturePreview owner={owner} compare />
       <p>{t("Your edits are below. Fields you did not change use the latest saved text.")}</p>
-    </> : <p>{t("Save for future drafts on this account. Existing text stays unchanged. Leave a signature blank to turn it off.")}</p>}
-    {edit || !saved.revision ? <>
+    </> : !paused && <p>{t("Save for future drafts on this account. Existing text stays unchanged. Leave a signature blank to turn it off.")}</p>}
+    {paused && !edit ? retry : edit || !saved.revision ? <>
       <div className="mail-signature-fields">
         <label>{t("New message signature")}
           <textarea className="ui-textarea" rows={3} maxLength={2000} value={value.newMessage} readOnly={compare} ref={first}
@@ -54,23 +69,21 @@ export function MailSignatureEditor({ owner, state }: {
         </label>
       </div>
       {compare ? <>
-        <button type="button" className="ui-button ui-button--secondary" onClick={() => {
+        <button type="button" className="ui-button ui-button--secondary" ref={button} onClick={() => {
           state.resume();
           (value.newMessage !== saved.newMessage ? first : reply).current?.focus();
         }}>{t("Continue editing")}</button>
         <button type="button" className="ui-button" onClick={state.reset}>{t("Use saved signatures")}</button>
       </> : <>
-        {review === "unavailable" ? <>
-          <p role="alert">{t("Could not check the latest signatures. Your edits are still here.")}</p>
-          <button type="button" className="ui-button" onClick={state.retry}>{t("Reload saved signatures")}</button>
-        </> : <button type="button" className="ui-button ui-button--secondary" disabled={!changed}
-          onClick={state.save}>{t("Save signatures")}</button>}
+        {review === "unchanged" && <p role="alert">{t("Signatures were not saved. Review your edits and save again.")}</p>}
+        {retry || <button type="button" className="ui-button ui-button--secondary" disabled={!changed}
+          ref={button} onClick={submit}>{t("Save signatures")}</button>}
         {(edit || saved.revision > 0) && <button type="button" className="ui-button" onClick={state.reset}>{t("Cancel")}</button>}
       </>}
     </> : <>
       {review === "matched" && <p role="status">{t("Your edits match the latest saved signatures.")}</p>}
       <SignaturePreview owner={owner} />
-      <button type="button" className="ui-button ui-button--secondary" onClick={state.resume}>{t("Edit signatures")}</button>
+      <button type="button" className="ui-button ui-button--secondary" ref={button} onClick={state.resume}>{t("Edit signatures")}</button>
     </>}
   </details>;
 }
