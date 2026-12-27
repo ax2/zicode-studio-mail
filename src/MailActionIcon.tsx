@@ -1,4 +1,5 @@
 import { t } from "@zicode/studio-sdk";
+import { useMailActionFocus } from "./use-mail-action-focus";
 
 const paths = {
   account: "M3 6h14v10H3z M3 6l7 5 7-5 M7 6V3h6v3",
@@ -33,8 +34,10 @@ export function MailDraftActionButton({ action, disabled, onClick }: {
   disabled?: boolean;
   onClick: () => void;
 }) {
+  const { onFocus, onBlur } = useMailActionFocus();
   const label = t(action === "reply" ? "Reply to email" : "Forward email");
-  return <button className="ui-icon-button" type="button" disabled={disabled} aria-label={label} title={label} onClick={onClick}>
+  return <button className="ui-icon-button" type="button" disabled={disabled} aria-label={label} title={label}
+    onFocus={onFocus} onBlur={onBlur} onClick={onClick}>
     <MailActionIcon kind={action} />
   </button>;
 }

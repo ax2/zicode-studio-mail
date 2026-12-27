@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale, t } from "@zicode/studio-sdk";
-import { Mail, type Invoke } from "./index";
+import { Mail, type Draft, type Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import { defaultDirectory, type MailDirectory } from "./mail-directory-state";
 import { MailboxDirectory, MailInboxLayout } from "./MailInboxLayout";
@@ -512,7 +512,9 @@ it.each(["en", "zh-CN"] as const)("distinguishes the new message and drafts fold
   document.body.append(navigation);
   const local = (async (request: Record<string, unknown>) => {
     if (request.kind === "accounts") return [{ id: "fixture", provider: "gmail", address: "fixture@example.test" }];
-    if (request.kind === "drafts") return [{ id: "saved", recipient: "saved@example.test", subject: "Saved subject", body: "Saved text" }];
+    if (request.kind === "drafts") return [
+      { id: "saved", revision: 1, recipient: "saved@example.test", subject: "Saved subject", body: "Saved text" } satisfies Draft,
+    ];
     throw Error("Unexpected fixture request");
   }) as Invoke;
   try {
