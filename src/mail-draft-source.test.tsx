@@ -10,7 +10,7 @@ const stored = {
   attachments: [{ id: "file", name: "keep.txt", size: 4 }], gmailReply: true,
 };
 
-function draftHost(save: () => unknown, reload?: () => unknown) {
+function draftHost(save: () => unknown, reload?: () => unknown, remove?: () => unknown) {
   let initial = true;
   const invoke = vi.fn(async request => {
     if (request.kind === "accounts") return [{ id: "local", provider: "gmail", address: "owner@example.test" }];
@@ -20,6 +20,7 @@ function draftHost(save: () => unknown, reload?: () => unknown) {
       return [stored];
     }
     if (request.kind === "save") return save();
+    if (request.kind === "delete" && remove) return remove();
     throw Error("Unexpected request");
   });
   const gmail = vi.fn(async request => {
@@ -94,6 +95,83 @@ const text = { subject: "Local notes", recipient: "new@example.test", body: "My 
 const copy = { ...text, id: "copy", revision: 1 };
 const refuseUpdate = () => { throw Error("mail_conflict"); };
 
+it.each<[string, () => unknown]>([
+  ["conflict", refuseUpdate],
+  ["rejected", () => Promise.reject(Error("mail_storage"))],
+  ["missing", () => undefined],
+  ["false", () => false],
+  ["unexpected object", () => ({ ok: false })],
+])("keeps local text and offers a text-only copy after a delete result of %s", async (kind, remove) => {
+  setLocale("en");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValueOnce(false);
+  const { invoke, gmail } = draftHost(() => copy, () => kind === "conflict" ? [newer, copy] : [copy], remove);
+  await click(stored.subject);
+  draftChange("Recipient", text.recipient);
+  draftChange("Mail subject", text.subject);
+  draftChange("Message body", text.body);
+  await click("Delete draft");
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "delete", account: "local", id: stored.id, revision: stored.revision });
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: stored.subject, pressed: true })).toBeTruthy();
+  const warning = screen.getByRole("alert");
+  expect(warning.textContent).toMatch(kind === "conflict" ? /changed or deleted elsewhere/ : /confirm whether the draft was deleted/);
+  expect(warning.textContent).toMatch(/attachments or reply links/);
+  expect(screen.getByRole("button", { name: copyLabel }).getAttribute("aria-describedby")).toBe(warning.id);
+  expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Save draft" }).matches(":disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Add attachment" }).matches(":disabled")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Review before sending" })).toBeNull();
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  await click("Reload drafts");
+  expect(confirm).toHaveBeenLastCalledWith("Discard unsaved draft changes?");
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  await click(copyLabel);
+  expect(invoke).toHaveBeenCalledWith({ kind: "save", account: "local", id: undefined, revision: 0, ...text });
+  expect(screen.queryByText(/keep\.txt|Changing the recipient or subject/)).toBeNull();
+  expect(screen.queryByRole("button", { name: stored.subject })).toBeNull();
+  expect(screen.getByRole("button", { name: text.subject, pressed: true })).toBeTruthy();
+  expect(screen.getByText(/^Saved as a new draft\./).textContent).toBe(kind === "conflict"
+    ? "Saved as a new draft. The original was left unchanged." : "Saved as a new draft.");
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+  expect(gmail).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "send" }));
+});
+
+it("keeps the edited draft when a malformed row follows the selected row", async () => {
+  setLocale("en");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const reload = vi.fn().mockReturnValueOnce([newer, null]).mockReturnValueOnce([newer]);
+  const { invoke } = draftHost(vi.fn(), reload);
+  await click(stored.subject);
+  draftChange("Message body", text.body);
+  await click("Reload drafts");
+  expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: stored.subject, pressed: true })).toBeTruthy();
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+  await click("Reload drafts");
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(invoke.mock.calls.map(([request]) => request.kind)).toEqual(["accounts", "drafts", "drafts", "drafts"]);
+});
+
+it.each([{ result: undefined }, { result: [newer, newer] }])("keeps recovery available until the draft list is valid (%#)", async ({ result }) => {
+  setLocale("en");
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const reload = vi.fn().mockReturnValueOnce(result).mockReturnValueOnce([newer]);
+  draftHost(vi.fn(), reload, () => undefined);
+  await click(stored.subject);
+  await click("Delete draft");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: copyLabel }));
+  draftChange("Message body", text.body);
+  await click("Reload drafts");
+  expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
+  expect(screen.getByRole("button", { name: copyLabel })).toBeTruthy();
+  await click("Reload drafts");
+  expect(screen.getByLabelText("Message body")).toHaveProperty("value", newer.body);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 async function conflict() {
   await click(stored.subject);
   draftChange("Recipient", text.recipient);
@@ -102,12 +180,13 @@ async function conflict() {
   await click("Save draft");
 }
 
-it.each(["edited", "removed", "unavailable"])("saves only local text after the original is %s", async state => {
+it.each(["edited", "removed", "unavailable", "malformed"])("saves only local text after the original is %s", async state => {
   setLocale("en");
   const save = vi.fn().mockImplementationOnce(refuseUpdate).mockReturnValue(copy);
   const { invoke, gmail } = draftHost(save, () => {
     if (state === "unavailable") throw Error("mail_storage");
     const updated = { ...copy, body: "More recent text" };
+    if (state === "malformed") return [updated, null];
     return state === "edited" ? [updated, newer] : [updated];
   });
   await conflict();
@@ -137,7 +216,7 @@ it.each(["edited", "removed", "unavailable"])("saves only local text after the o
   } else {
     expect(screen.queryByRole("button", { name: newer.subject })).toBeNull();
   }
-  if (state === "unavailable") expect(screen.getByRole("alert").textContent).toMatch(/copy was saved/i);
+  if (state === "unavailable" || state === "malformed") expect(screen.getByRole("alert").textContent).toMatch(/copy was saved/i);
   else expect(screen.queryByRole("alert")).toBeNull();
 });
 

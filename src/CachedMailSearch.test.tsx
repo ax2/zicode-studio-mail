@@ -1461,12 +1461,12 @@ it.each(["gmail", "alibaba"] as const)("keeps %s cached previews above the body 
   expect(document.activeElement).toBe(heading);
   const operations = () => transport.mock.calls.map(([request]) => request).filter(request => request.kind === "downloadAttachment");
   expect(operations()).toEqual([]);
-  fireEvent.click(screen.getAllByRole("button", {name: "Preview attachment invoice.txt"})[1]);
+  fireEvent.click(screen.getByRole("button", {name: "Preview attachment invoice.txt · 2 of 2"}));
   await screen.findByText("Could not preview this attachment. You can still save it.");
   const ref = gmail ? {accountId: "a", id: "42"} : {accountId: "a", folder: "Archive", uid: 42, uidValidity: 7};
   const selected = {kind: "downloadAttachment", ...ref, part: 1, selection: "second"};
   expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}]);
-  fireEvent.click(screen.getAllByRole("button", {name: "Download attachment invoice.txt"})[1]);
+  fireEvent.click(screen.getByRole("button", {name: "Download attachment invoice.txt · 2 of 2"}));
   await screen.findByText("Attachment saved.");
   expect(operations()).toEqual([{...selected, preview: true, requestId: expect.any(String)}, selected]);
 });

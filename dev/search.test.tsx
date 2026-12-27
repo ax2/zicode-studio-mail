@@ -35,9 +35,9 @@ it("reopens, renames and removes a saved search without storing the keyword or l
   const option = await screen.findByRole<HTMLOptionElement>("option", { name: "Reports" });
   const id = option.value;
   const list = (account: string) => local({ kind: "searchViews", account, action: { kind: "list" } });
-  expect(await list("demo-a")).toEqual({ selected: null, views: [{ id, name: "Reports",
+  expect(await list("demo-a")).toEqual({ supportsExpectedName: true, selected: null, views: [{ id, name: "Reports",
     filters: { sender: "Lin", folder: "Archive", start: "", end: "" } }] });
-  expect(await list("demo-g")).toEqual({ selected: null, views: [] });
+  expect(await list("demo-g")).toEqual({ supportsExpectedName: true, selected: null, views: [] });
   await expect(local({ kind: "searchViews", account: "demo-a", action: {
     kind: "save", name: " Reports ", filters: { folder: "Archive", sender: "", start: "", end: "" },
   } })).rejects.toThrow("mail_view_duplicate");
@@ -52,6 +52,11 @@ it("reopens, renames and removes a saved search without storing the keyword or l
   change("View name", "Team reports");
   click("Save");
   await screen.findByText("Team reports");
+  for (const action of [{ kind: "rename", name: "My notes" }, { kind: "delete" }]) {
+    await expect(local({ kind: "searchViews", account: "demo-a", action: { ...action, id, expectedName: "Reports" } }))
+      .rejects.toThrow("mail_view_changed");
+  }
+  expect(await list("demo-a")).toMatchObject({ views: [{ id, name: "Team reports" }] });
   click("Run saved search");
   await screen.findByText("Archived note");
   click(panel);
@@ -60,7 +65,7 @@ it("reopens, renames and removes a saved search without storing the keyword or l
   click("Delete view");
   click("Confirm deletion");
   await waitFor(() => expect(screen.queryByLabelText("Saved searches")).toBeNull());
-  expect(await list("demo-a")).toEqual({ selected: null, views: [] });
+  expect(await list("demo-a")).toEqual({ supportsExpectedName: true, selected: null, views: [] });
   click("Search");
   await screen.findByText("Archived note");
 });

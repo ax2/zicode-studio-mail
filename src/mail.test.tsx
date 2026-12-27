@@ -523,9 +523,13 @@ it("keeps deliberate focus movement and does not replay attachment focus after o
   ]);
 });
 
-it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
-  "reloads the saved %s draft after a successful attachment change and failed read",
-  async (provider, operation) => {
+it.each([
+  ["gmail", "pickAttachment", "unavailable"],
+  ["alibaba", "removeAttachment", "unavailable"],
+  ["gmail", "pickAttachment", "malformed"],
+])(
+  "reloads the saved %s draft after %s when the first list is %s",
+  async (provider, operation, failure) => {
     setLocale("en");
     const original = { id: "d", revision: 4, subject: "Saved fixture", recipient: "to@example.test", body: "Saved content",
       attachments: [{ id: "a", name: "initial.bin", size: 3 }] };
@@ -538,7 +542,10 @@ it.each([["gmail", "pickAttachment"], ["alibaba", "removeAttachment"]])(
       if (request.kind === operation) { changed = true; return { changed: true, revision: 5 }; }
       if (request.kind === "drafts" && request.account === "one") {
         if (!changed) return [original];
-        if (++readAfterChange === 1) throw Error("mail_storage");
+        if (++readAfterChange === 1) {
+          if (failure === "malformed") return [updated, { ...original, id: "other", attachments: [null] }];
+          throw Error("mail_storage");
+        }
         return [readAfterChange === 2 ? original : updated];
       }
       throw Error("unexpected request");
@@ -723,13 +730,16 @@ it.each(["accounts", "drafts"])("hides a stale draft when the replacement source
     .toEqual(failedRead === "accounts" ? ["accounts"] : ["accounts", "drafts"]);
 });
 
-it("keeps accounts and cached mail available while the selected account’s drafts cannot load", async () => {
+it.each(["unavailable", "malformed"])("keeps cached mail available while the selected account’s drafts are %s", async failure => {
   setLocale("en");
   let recovered = false;
   const invoke = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "accounts") return ["a", "b"].map(id => ({ id, provider: "gmail", address: id + "@example.test" }));
     if (request.kind !== "drafts") throw Error("unexpected local write");
-    if (request.account === "a" && !recovered) throw Error("mail_storage");
+    if (request.account === "a" && !recovered) {
+      if (failure === "malformed") return [{ id: "incomplete", revision: 1, subject: "Incomplete" }];
+      throw Error("mail_storage");
+    }
     return [{ id: "same-draft", revision: 1, recipient: "", subject: "Draft " + request.account, body: "Text " + request.account }];
   });
   const remote = vi.fn(async (request: Record<string, unknown>) => {
@@ -853,6 +863,21 @@ it("creates an offline reply on the result's account and opens the saved draft",
   expect(screen.queryByRole("article", { name: "Cached message" })).toBeNull();
 });
 
+it("does not create a cross-account reply with an invalid destination draft list", async () => {
+  const { invoke, transport, confirm, reply } = setupCachedReply();
+  const read = await showCachedAlibabaMessage();
+  const edit = screen.getByLabelText<HTMLInputElement>("Mail subject");
+  fireEvent.change(edit, { target: { value: "Still editing" } });
+  confirm.mockReturnValue(true);
+  invoke.mockResolvedValueOnce([reply, reply]);
+  await act(async () => fireEvent.click(read.getByRole("button", { name: "Reply to email" })));
+  expect(invoke).toHaveBeenLastCalledWith({ kind: "drafts", account: "source" });
+  expect(read.getByText("Could not access local mail data.")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
+  expect(edit.value).toBe("Still editing");
+  expect(transport.mock.calls.some(([r]) => r.kind === "replyDraft")).toBe(false);
+});
+
 it("does not create a reply after the search source changes during confirmation", async () => {
   const { transport, confirm } = setupCachedReply();
   const read = await showCachedAlibabaMessage();
@@ -870,6 +895,22 @@ it("does not create a reply after the search source changes during confirmation"
   const gmail = within(screen.getByRole("article", { name: "Cached message" }));
   expect(gmail.getByText("Gmail message with the same ID")).toBeTruthy();
   expect(gmail.queryByRole("button", { name: "Reply to email" })).toBeNull();
+});
+
+it("rejects an incomplete new draft before switching to the search result’s account", async () => {
+  const { transport, confirm, reply } = setupCachedReply();
+  const read = await showCachedAlibabaMessage();
+  const backend = transport.getMockImplementation();
+  transport.mockImplementation(request => request.kind === "replyDraft"
+    ? Promise.resolve({ ...reply, body: undefined } as unknown as typeof reply) : backend!(request));
+  const subject = screen.getByLabelText<HTMLInputElement>("Mail subject");
+  fireEvent.change(subject, { target: { value: "Local text to keep" } });
+  confirm.mockReturnValue(true);
+  await act(async () => { fireEvent.click(read.getByRole("button", { name: "Reply to email" })); });
+  expect(read.getByRole("alert").textContent).toBe("Could not confirm the new draft. Save any current edits, then reload drafts in the original message’s account before trying again.");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
+  expect(subject.value).toBe("Local text to keep");
+  expect(transport.mock.calls.filter(([request]) => request.kind === "replyDraft")).toHaveLength(1);
 });
 
 it("reports a stale cached source next to the reply action and permits retry", async () => {
@@ -925,7 +966,7 @@ function setupSavedGmailReply(legacy = false, beforeRefresh?: (attempt: number) 
     }
   });
   render(<Mail invoke={local as Invoke} gmailTransport={gmail as Invoke}/>);
-  return { gmail, reply };
+  return { local, gmail, reply };
 }
 
 it("keeps Alibaba attachment downloads offline after IMAP rejects the saved client password", async () => {
@@ -1051,6 +1092,21 @@ async function showGmailMail(source: "inbox" | "search") {
   }
   return within(screen.getByRole("article", { name: source === "inbox" ? "Selected message" : "Cached message" }));
 }
+
+it("identifies a failed local draft read before a Gmail reply and allows retry", async () => {
+  const { local, gmail } = setupSavedGmailReply();
+  const read = await showGmailMail("search");
+  const create = await read.findByRole("button", { name: "Reply to email" });
+  local.mockRejectedValueOnce(Error("mail_storage"));
+  await act(async () => fireEvent.click(create));
+  expect(local).toHaveBeenLastCalledWith({ kind: "drafts", account: "peer" });
+  expect(read.getByRole("alert").textContent).toBe("Could not access local mail data.");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("primary");
+  expect(gmail.mock.calls.some(([r]) => r.kind === "replyDraft")).toBe(false);
+  await act(async () => fireEvent.click(create));
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("peer");
+  expect(gmail.mock.calls.filter(([r]) => r.kind === "replyDraft")).toHaveLength(1);
+});
 
 it("keeps an expired Gmail inbox attachment offline until its own account reconnects", async () => {
   const { gmail } = setupSavedGmailReply(false, async () => {});

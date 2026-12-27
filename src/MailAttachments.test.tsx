@@ -167,8 +167,9 @@ it.each([
   expect(view.getByRole("button", {name: "Download attachment invoice.pdf"})).toBeTruthy();
   expect(view.queryByRole("button", {name: "Preview attachment invoice.html"})).toBeNull();
   expect(view.queryByRole("button", {name: "Preview attachment large.png"})).toBeNull();
-  fireEvent.click(view.getAllByRole("button", {name: "Preview attachment invoice.txt"})[1]);
+  fireEvent.click(view.getByRole("button", {name: "Preview attachment invoice.txt · 2 of 2"}));
   await view.findByText(markup);
+  expect(view.getByLabelText("Attachment preview").querySelector("strong")?.textContent).toBe("invoice.txt · 2 of 2");
   expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "downloadAttachment", ...message, part: 1, selection: "other", preview: true, requestId: expect.any(String) });
   expect(view.queryByRole("link")).toBeNull();
 });
@@ -178,7 +179,8 @@ it("does not steal focus from a new preview of a same-named attachment", async (
   const items = [1, 2].map(id => ({ id, name: "note.txt", size: 12, selection: String(id) }));
   const invoke = vi.fn().mockResolvedValue({ kind: "text", text: "Sample" });
   const view = render(<MailAttachments items={items} invoke={invoke as Invoke} message={{accountId: "a", id: "mail"}} />);
-  const [first, second] = view.getAllByRole("button", { name: "Preview attachment note.txt" });
+  const first = view.getByRole("button", { name: "Preview attachment note.txt · 1 of 2" });
+  const second = view.getByRole("button", { name: "Preview attachment note.txt · 2 of 2" });
   fireEvent.click(first);
   await view.findByText("Sample");
   fireEvent.click(view.getByRole("button", { name: "Close preview" }));
