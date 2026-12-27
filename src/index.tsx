@@ -25,7 +25,7 @@ import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
 import { MailSampleRead, SearchReadSync, type SampleReadControl } from "./SearchReadAction";
 import { mailAccountActions, preferredAccount } from "./mail-account-lifecycle";
-import { MailAttachmentBatch } from "./MailAttachmentBatch";
+import { MailAttachmentBatch, MailAttachmentBatchNotice } from "./MailAttachmentBatch";
 import { MailSettings, useMailPreferences } from "./MailSettings";
 import { defaultDirectory, type MailDirectory, type MailDirectoryChange, type MailSource, updateDirectoryPreference } from "./mail-directory-state";
 export type Draft={id?:string,revision:number,recipient:string,subject:string,body:string,gmailReply?:boolean,attachments?:{id:string,name:string,size:number}[]};
@@ -604,7 +604,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       searchActive={pane === "search"} onSettings={() => view === "mail" ? setView("settings") : closeMailSettings()}
       onCompose={startNewDraft} onSearch={toggleSearch}/>
     {view === "mail" && <header className="ui-toolbar mail-header">
-      <h2>{t("Mail")}</h2>
+      <h2 tabIndex={-1}>{t("Mail")}</h2>
       <div className="ui-toolbar mail-header-actions">
         {inWorkspace && pane !== "drafts" && (gmail || alibaba) && <>
           <MailLayoutControls layout={readingLayout} onChange={changeReadingLayout} />
@@ -612,6 +612,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
         </>}
       </div>
     </header>}
+    {view === "mail" && <MailAttachmentBatchNotice />}
     {view !== "mail" && <section className="mail-settings" aria-labelledby={settingsId}>
       <h2 id={settingsId} tabIndex={-1} ref={settingsHeading}>{t("Mail settings")}</h2>
       <div className="ui-toolbar">

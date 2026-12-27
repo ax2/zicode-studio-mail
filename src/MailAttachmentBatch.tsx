@@ -3,18 +3,15 @@ import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import type { Invoke } from "./index";
 import type { MessageRef } from "./MailAttachments";
-import { type AttachmentOrigin, attachmentSourceText, MailAttachmentOrigin } from "./MailAttachmentOrigin";
-import { type AttachmentPosition, positionSuffix } from "./mail-attachment-names";
+import { type AttachmentSource, MailAttachmentOrigin } from "./MailAttachmentOrigin";
+import { MailAttachmentQueueRecovery } from "./MailAttachmentQueueRecovery";
+import { positionSuffix } from "./mail-attachment-names";
 
 const LIMIT = 20;
-type Item = {
-  name: string;
-  position?: AttachmentPosition;
+type Item = AttachmentSource & {
   selection: string;
   part: number;
   message: MessageRef;
-  subject?: string;
-  origin?: AttachmentOrigin;
   invoke: Invoke;
 };
 type BatchPlan = {
@@ -33,6 +30,7 @@ const QueueContext = createContext<{
   items: Item[];
   busy: boolean;
   limit: number;
+  recovery: ReactNode;
   toggle(item: Item): void;
   prepare(): Promise<void>;
 } | null>(null);
@@ -203,19 +201,26 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   }
 
   const reselect = review?.error || review?.rows.some(row => row.reselect);
+  function remove(selection: string) {
+    if (!source.active || source.locked || source.batchId) return;
+    setItems(previous => previous.filter(item => item.selection !== selection));
+    if (items.length === 1) setError("");
+  }
+
+  const recovery = error && items.length > 0 ? <MailAttachmentQueueRecovery error={error} items={items}
+    onRemove={remove} onRetry={() => void prepare()} onDismiss={() => setError("")} /> : null;
   return <QueueContext.Provider value={{
-    items, busy: busy || Boolean(review), limit: LIMIT,
+    items, busy: busy || Boolean(review), limit: LIMIT, recovery,
     toggle: item => {
-      if (source.active && !source.locked && !source.batchId) {
-        setItems(previous => previous.some(existing => existing.selection === item.selection)
-          ? previous.filter(existing => existing.selection !== item.selection)
-          : previous.length < LIMIT ? [...previous, item] : previous);
-      }
+      if (!source.active || source.locked || source.batchId) return;
+      if (!items.length) setError("");
+      setItems(previous => previous.some(existing => existing.selection === item.selection)
+        ? previous.filter(existing => existing.selection !== item.selection)
+        : previous.length < LIMIT ? [...previous, item] : previous);
     },
     prepare,
   }}>
     {children}
-    {error && <p role="alert">{error}</p>}
     {review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
       onCancel={event => { event.preventDefault(); close(); }}>
       <h2 id={heading} ref={reviewHeading} tabIndex={-1}>{t("Preview attachment filenames")}</h2>
@@ -230,12 +235,10 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
           const details = `${heading}-item-${index}`;
           return <li key={item.selection}>
             <div id={details}>
-              <MailAttachmentOrigin origin={item.origin} />
-              <p><bdi translate="no">{attachmentSourceText(item.subject) || t("No subject")}</bdi>{" · "}
-                <bdi translate="no">{item.name}</bdi>{suffix}{" → "}
-                <strong translate="no"><bdi>{plan.fileName}</bdi></strong>
+              <MailAttachmentOrigin item={item}>
+                {" → "}<strong translate="no"><bdi>{plan.fileName}</bdi></strong>
                 {plan.conflict && <>{" "}<span className="ui-badge">{t("Name conflict")}</span></>}
-              </p>
+              </MailAttachmentOrigin>
             </div>
             {!review.committed ? <label>
               <input type="checkbox" checked={row.status === "skipped"} disabled={busy}
@@ -268,13 +271,18 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   </QueueContext.Provider>;
 }
 
+// Compact actions live in the host toolbar. Keep their warning inside the mail workspace.
+export function MailAttachmentBatchNotice() {
+  return useMailAttachmentBatch()?.recovery ?? null;
+}
+
 export function MailAttachmentBatchButton({ compact = false }: { compact?: boolean }) {
   const batch = useMailAttachmentBatch();
   if (!batch?.items.length) return null;
   const label = t("Review queued attachments ({count})").replace("{count}", String(batch.items.length));
-  return <button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
+  return <><button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
     type="button" disabled={batch.busy} aria-label={label} title={label}
     onClick={() => void batch.prepare()}>
     {compact ? <><MailActionIcon kind="attachments" /><span>{batch.items.length}</span></> : label}
-  </button>;
+  </button>{!compact && batch.recovery}</>;
 }

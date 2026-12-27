@@ -417,6 +417,21 @@ dialog.mail-attachment-batch, dialog.mail-link-review {
   overflow-wrap: anywhere;
 }
 .mail-attachment-batch::backdrop, .mail-link-review::backdrop { background: var(--modal-backdrop, rgba(0, 0, 0, 0.5)); }
+.mail-attachment-warning {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  margin-block-end: var(--space-2);
+  border-inline-start: var(--space-1) solid var(--warning);
+  background: var(--bg-glass);
+}
+.mail-attachment-warning > p { flex: 1 1 auto; margin: 0; }
+.mail-attachment-warning > .ui-toolbar { flex-wrap: wrap; gap: var(--space-1); }
+.mail-attachment-warning > .ui-toolbar button { margin: 0; padding-inline: var(--space-2); }
+.mail-attachment-batch > h2:focus-visible { outline-color: var(--accent); outline-offset: var(--space-1); }
 dialog.mail-attachment-batch { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .mail-attachment-batch > h2 { margin: 0; font-size: var(--font-size-lg); }
 .mail-attachment-batch ul { list-style: none; padding: 0; margin-block: var(--space-3); }
