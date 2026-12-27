@@ -2,7 +2,8 @@ import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "r
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import { readDrafts } from "./mail-draft-list";
-import { type DraftState, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
+import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
+import { sameDraftText, useDraftChange } from "./use-draft-change";
 
 type Scope = {
   invoke: Invoke;
@@ -30,8 +31,7 @@ async function findMatch({ invoke, account, drafts, edit }: Scope) {
   const rows = await readDrafts(invoke, account);
   if (rows.some(row => "account" in row && row.account !== account)) throw Error("mail_storage");
   const known = new Set(drafts.map(row => row.id));
-  const matches = rows.filter(row => !known.has(row.id) && row.recipient === edit.recipient &&
-    row.subject === edit.subject && row.body === edit.body);
+  const matches = rows.filter(row => !known.has(row.id) && sameDraftText(row, edit));
   if (!matches.length) return { kind: "missing" } as const;
   const [match] = matches;
   if (matches.length !== 1 || !match.id || match.revision !== 1 || match.gmailReply || match.attachments?.length) {
@@ -44,8 +44,16 @@ export function useDraftSave(scope: Scope) {
   const { invoke, account, edit, drafts, draftState, blocked, run,
     setEdit, setDrafts, setDraftState, setError, localMailError } = scope;
   const conflict = needsDraftCopy(draftState);
-  const [check, setCheck] = useState<Check>();
-  useLayoutEffect(() => { setCheck(undefined); }, [account, edit, invoke]);
+  const change = useDraftChange(scope);
+  const [pending, setPending] = useState<{ attempted: Draft; result: Check }>();
+  // Edits hide the check. Undo can offer it again, but opening still verifies the record.
+  const check = pending && sameDraftText(pending.attempted, edit) ? pending.result : undefined;
+  const unsaved = hasDraftChanges(draftState);
+  useLayoutEffect(() => { setPending(undefined); }, [account, edit.id, edit.revision, invoke, unsaved]);
+
+  function setCheck(result: Check) {
+    setPending({ attempted: edit, result });
+  }
 
   async function review(current: () => boolean, previous?: Check) {
     if (!current()) return true;
@@ -53,7 +61,7 @@ export function useDraftSave(scope: Scope) {
     if (!current()) return true;
     if (!result) setCheck({ kind: "unavailable" });
     else if (result.kind === "missing" && !previous) {
-      setCheck(undefined);
+      setPending(undefined);
       return false;
     } else if (result.kind === "ambiguous") setCheck({ kind: "ambiguous" });
     else if (result.kind === "missing" || (previous?.kind === "found" && previous.id !== result.id)) {
@@ -67,11 +75,14 @@ export function useDraftSave(scope: Scope) {
   }
 
   function saveDraft(asCopy = false, separate = false) {
-    if (blocked || (draftState !== "dirty" && !conflict) || asCopy !== conflict || separate !== Boolean(check)) return;
+    if (blocked || !unsaved || asCopy !== conflict || separate !== Boolean(check)) return;
     void run(async current => {
       const { recipient, subject, body } = edit;
       const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
       const { id, revision } = candidate;
+      // Once a write starts, undo alone cannot establish what is on disk.
+      if (!separate) setPending(undefined);
+      if (!asCopy) setDraftState("save-unknown");
       let saved: Receipt;
       try {
         saved = await invoke<Receipt>({ kind: "save", account, id, revision, recipient, subject, body });
@@ -114,5 +125,5 @@ export function useDraftSave(scope: Scope) {
     void run(async current => { await review(current, check); });
   }
 
-  return { saveDraft, check, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
+  return { change, saveDraft, check, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
 }

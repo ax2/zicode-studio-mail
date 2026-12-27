@@ -15,7 +15,7 @@ import { t, type Invoke as StudioInvoke } from "@zicode/studio-sdk";
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
-import { type DraftState, DraftSaveCheck, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
+import { type DraftState, DraftSaveCheck, hasDraftChanges, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
 import { useDraftSave } from "./use-draft-save";
 import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
@@ -80,7 +80,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const [drafts,setDrafts]=useState<Draft[]>([]), [edit,setEdit]=useState<Draft>(blank);
   const [draftState, setDraftState] = useState<DraftState>("clean");
   const conflict = needsDraftCopy(draftState);
-  const dirty = draftState === "dirty" || conflict;
+  const dirty = hasDraftChanges(draftState);
   const [busy,setBusy]=useState(true),[error,setError]=useState("");
   const [draftsUnavailable, setDraftsUnavailable] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState<AttachmentRefresh | null>(null);
@@ -407,10 +407,6 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     run, discard: () => discard(true), load, changeDirectory, invalidateConnection: invalidateManagedConnection,
     setFeedback: setAccountFeedback, setError, localMailError,
   });
-  function change(key:"recipient"|"subject"|"body", value:string) {
-    setEdit({ ...edit, [key]: value });
-    if (!conflict) setDraftState("dirty");
-  }
   function selectDraft(draft: Draft) {
     void run(async isCurrent => {
       const accepted = await discard();
@@ -544,7 +540,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
-  const { saveDraft, check, checkSaved, saveSeparately } = useDraftSave({
+  const { change, saveDraft, check, checkSaved, saveSeparately } = useDraftSave({
     invoke, account, edit, drafts, draftState, blocked: draftBlocked || mailBusy,
     run, setEdit, setDrafts, setDraftState, setError, localMailError,
   });
