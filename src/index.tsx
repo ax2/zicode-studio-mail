@@ -546,7 +546,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
-  const { change, saveDraft, check, checkSaved, saveSeparately } = useDraftSave({
+  const { change, saveDraft, check, checkSaved, saveSeparately, checkVersion } = useDraftSave({
     invoke, account, edit, drafts, draftState, blocked: draftBlocked || mailBusy,
     run, setEdit, setDrafts, setDraftState, setError, localMailError,
   });
@@ -678,7 +678,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
     {check ? <DraftSaveCheck status={check.kind} busy={busy || mailBusy} onCheck={checkSaved} onSeparate={saveSeparately} /> : <>
       <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
-      <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
+      <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCheckVersion={checkVersion} onCopy={() => saveDraft(true)} />
     </>}
     {!isolated && savedDraftReady && <div>
       <MailDraftAttachments draft={edit} disabled={dirty} invoke={invoke}

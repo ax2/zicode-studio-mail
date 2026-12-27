@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { t } from "@zicode/studio-sdk";
 
-export type DraftState = "clean" | "dirty" | "save-unknown" | "conflict" | "delete-unknown" | "copied" | "recovered";
+export type DraftState = "clean" | "dirty" | "save-unknown" | "checked" | "checked-dirty" | "update-missing"
+  | "conflict" | "delete-unknown" | "copied" | "recovered";
 
 export function isDraftConflict(reason: unknown) {
   return String(reason).replace(/^Error:\s*/, "") === "mail_conflict";
@@ -12,23 +13,40 @@ export function needsDraftCopy(state: DraftState) {
 }
 
 export function hasDraftChanges(state: DraftState) {
-  return state === "dirty" || state === "save-unknown" || needsDraftCopy(state);
+  return state === "dirty" || state === "save-unknown" || state === "checked-dirty" ||
+    state === "update-missing" || needsDraftCopy(state);
 }
 
-export function MailDraftRecovery({ state, busy, hasError, onCopy }: {
+const checkedMessages = {
+  checked: "Your text matches the saved version.",
+  "checked-dirty": "The last update was saved. Your later edits still need saving.",
+  "update-missing": "The saved version is unchanged. Save again to keep your edits.",
+};
+
+export function MailDraftRecovery({ state, busy, hasError, onCopy, onCheckVersion }: {
   state: DraftState;
   busy: boolean;
   hasError: boolean;
   onCopy: () => void;
+  onCheckVersion?: () => void;
 }) {
   const warningId = useId();
   const copy = useRef<HTMLButtonElement>(null);
+  const result = useRef<HTMLParagraphElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const checking = useRef(false);
   useLayoutEffect(() => {
-    if (busy || !needsDraftCopy(state)) return;
-    const button = copy.current;
-    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+    if (busy) return;
+    const target = needsDraftCopy(state) ? copy.current : checking.current ? result.current ?? retry.current : null;
+    checking.current = false;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
   }, [state, busy]);
 
+  if (onCheckVersion) return <button type="button" className="ui-button" ref={retry}
+    onClick={() => { checking.current = true; onCheckVersion(); }}>{t("Check saved version")}</button>;
+  if (!hasError && (state === "checked" || state === "checked-dirty" || state === "update-missing")) {
+    return <p role="status" tabIndex={-1} ref={result}>{t(checkedMessages[state])}</p>;
+  }
   if (needsDraftCopy(state)) return <>
     <p role="alert" id={warningId}>{t(state === "delete-unknown"
       ? "Could not confirm whether the draft was deleted. Reload drafts to check, or save the recipient, subject and message in a new draft without attachments or reply links."
