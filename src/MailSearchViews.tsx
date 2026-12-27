@@ -36,6 +36,11 @@ function SavedFilters({ filters, folderName, gmail }: {
   </section>;
 }
 
+// Only move focus when the user reopens invalid dates, never as they type.
+function focusInvalidDateOnOpen(input: HTMLInputElement | null) {
+  if (input?.getAttribute("aria-invalid") === "true") input.focus();
+}
+
 export function MailSearchViews({ account, gmail, invoke, filters, folders, onEdit, onApply, blocked }: {
   gmail: boolean;
   account: string;
@@ -49,7 +54,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<ViewList>({ views: [] });
   const { views } = saved;
-  const pending = useRef<symbol | null>(null);
+  const pending = useRef<{ account: string; invoke: Invoke } | null>(null);
   const [selected, setSelected] = useState("");
   const [mode, setMode] = useState<Mode>();
   const [busy, setBusy] = useState(false);
@@ -70,7 +75,9 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
     setSaved({ views: [] });
     setOpen(false);
     setBusy(false);
-    return () => { pending.current = null; };
+    return () => {
+      if (pending.current?.account === account && pending.current.invoke === invoke) pending.current = null;
+    };
   }, [account, invoke]);
   useLayoutEffect(() => {
     if (busy) return;
@@ -93,7 +100,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
 
   async function request(kind: Mode | "list") {
     if (pending.current) return;
-    const key = Symbol();
+    const key = { account, invoke };
     pending.current = key;
     const isCurrent = () => pending.current === key;
     const action: ViewAction = kind === "list" ? { kind } : kind === "save"
@@ -166,7 +173,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
           onChange={event => onEdit({ sender: event.target.value, start, end })} /></label>
         <label>{t("From date")}<input className="ui-input" type="date" value={start}
           onChange={event => onEdit({ sender, start: event.target.value, end })} /></label>
-        <label>{t("Through date")}<input className="ui-input" type="date" value={end} autoFocus={invalid}
+        <label>{t("Through date")}<input className="ui-input" type="date" value={end} ref={focusInvalidDateOnOpen}
           aria-invalid={invalid || undefined} aria-describedby={invalid ? dateErrorId : undefined}
           onChange={event => onEdit({ sender, start, end: event.target.value })} /></label>
       </div>

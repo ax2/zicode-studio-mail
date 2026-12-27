@@ -16,7 +16,9 @@ export function attachmentPositions(items: Attachment[]) {
   const positions = new Map<Attachment, AttachmentPosition>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    group.forEach((item, index) => positions.set(item, { index: index + 1, total: group.length }));
+    for (const [index, item] of group.entries()) {
+      positions.set(item, { index: index + 1, total: group.length });
+    }
   }
   return positions;
 }

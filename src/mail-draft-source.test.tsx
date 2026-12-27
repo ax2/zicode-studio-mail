@@ -88,6 +88,22 @@ it.each([
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
 });
 
+it("retains the draft selection without reloading the same profile", async () => {
+  setLocale("en");
+  const { invoke, gmail, view } = draftHost(vi.fn());
+  await click(stored.subject);
+  const editor = screen.getByLabelText<HTMLTextAreaElement>("Message body");
+  fireEvent.change(editor, { target: { value: "Unsent edits" } });
+  editor.focus();
+  editor.setSelectionRange(2, 7);
+  const requests = invoke.mock.calls.length;
+  view.rerender(<Mail invoke={invoke as Invoke} gmailTransport={gmail as Invoke} />);
+  expect(document.activeElement).toBe(editor);
+  expect(editor.value).toBe("Unsent edits");
+  expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 7]);
+  expect(invoke).toHaveBeenCalledTimes(requests);
+});
+
 const copyLabel = "Save as a new draft";
 const draftChange = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 const newer = { ...stored, revision: 4, subject: "Other window", body: "Their edit" };
