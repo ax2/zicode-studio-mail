@@ -1,5 +1,7 @@
 # ZiCode Studio Mail
 
+[开发计划](docs/PLAN.md) · [跨机交接](docs/HANDOFF.md) · [开放事项](https://github.com/ax2/zicode-studio-mail/issues) · [待评审改动](https://github.com/ax2/zicode-studio-mail/pulls)
+
 独立的邮件应用，基于 [Studio Desktop f55ca4b0](https://github.com/ax2/zicode-studio-desktop/tree/f55ca4b0) 拆分。仓库包含 React 界面、SDK 1.0 适配器、独立调试宿主和 SQLite 业务模块。无需 Studio 源码、Tauri、Pi 或邮箱凭据。
 
 ## 本地开发
