@@ -82,7 +82,7 @@ it("does not select a same-named replacement after the original is removed", asy
   expect(screen.queryByRole("region", { name: "Saved mail filters" })).toBeNull();
 });
 
-it.each(["unmount", "switch"])("does not send a late write after %s while checking the old host", async action => {
+it.each(["unmount", "switch", "profile change"])("does not send a late write after %s while checking the old host", async action => {
   let finish!: (response: unknown) => void;
   const pending = new Promise(resolve => { finish = resolve; });
   const invoke = vi.fn().mockResolvedValueOnce({ views: [view] }).mockReturnValueOnce(pending);
@@ -91,6 +91,7 @@ it.each(["unmount", "switch"])("does not send a late write after %s while checki
   await click("Save");
   expect(invoke).toHaveBeenLastCalledWith(list);
   if (action === "unmount") app.unmount();
+  else if (action === "profile change") app.rerender(<MailSearchViews {...props} invoke={vi.fn()} />);
   else app.rerender(<MailSearchViews {...props} account="b" invoke={invoke} />);
   await act(async () => finish({ views: [view] }));
   expect(invoke.mock.calls).toEqual([[list], [list]]);
