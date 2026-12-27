@@ -24,6 +24,7 @@ type Scope = {
 type Check =
   | { kind: "found"; id: string }
   | { kind: "ambiguous" | "unavailable" | "changed" };
+type Pending = { attempted: Draft; result: Check };
 type Receipt = { id: string; revision: number };
 
 function rejectedBeforeSave(reason: unknown) {
@@ -50,35 +51,36 @@ export function useDraftSave(scope: Scope) {
   const conflict = needsDraftCopy(draftState);
   const change = useDraftChange(scope);
   const [attemptedUpdate, setAttemptedUpdate] = useState<Draft>();
-  const [pending, setPending] = useState<{ attempted: Draft; result: Check }>();
-  // Edits hide the check. Undo can offer it again, but opening still verifies the record.
-  const check = pending && sameDraftText(pending.attempted, edit) ? pending.result : undefined;
+  const [pending, setPending] = useState<Pending>();
+  const check = pending?.result;
+  const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
+    ? "edited" as const : check?.kind;
   const unsaved = hasDraftChanges(draftState);
   useLayoutEffect(() => {
     setPending(undefined);
     setAttemptedUpdate(undefined);
   }, [account, edit.id, edit.revision, invoke, unsaved]);
 
-  function setCheck(result: Check) {
-    setPending({ attempted: edit, result });
-  }
-
-  async function review(current: () => boolean, previous?: Check) {
+  async function review(current: () => boolean, previous?: Pending) {
     if (!current()) return true;
-    const result = await findMatch(scope).catch(() => null);
+    // Compare the original write, even if the author has since changed every field.
+    const attempted = previous?.attempted ?? edit;
+    const result = await findMatch({ ...scope, edit: attempted }).catch(() => null);
     if (!current()) return true;
-    if (!result) setCheck({ kind: "unavailable" });
+    const offered = previous?.result;
+    if (!result) setPending({ attempted, result: { kind: "unavailable" } });
     else if (result.kind === "missing" && !previous) {
       setPending(undefined);
       return false;
-    } else if (result.kind === "ambiguous") setCheck({ kind: "ambiguous" });
-    else if (result.kind === "missing" || (previous?.kind === "found" && previous.id !== result.id)) {
-      setCheck({ kind: "changed" });
-    } else if (previous?.kind === "found") {
+    } else if (result.kind === "ambiguous") setPending({ attempted, result: { kind: "ambiguous" } });
+    else if (result.kind === "missing" || (offered?.kind === "found" && offered.id !== result.id)) {
+      setPending({ attempted, result: { kind: "changed" } });
+    } else if (offered?.kind === "found") {
+      const { recipient, subject, body } = edit;
       setDrafts(result.rows);
-      setEdit(result.match);
-      setDraftState("clean");
-    } else setCheck({ kind: "found", id: result.id });
+      setEdit({ ...result.match, recipient, subject, body });
+      setDraftState(sameDraftText(result.match, edit) ? "clean" : "dirty");
+    } else setPending({ attempted, result: { kind: "found", id: result.id } });
     return true;
   }
 
@@ -150,10 +152,10 @@ export function useDraftSave(scope: Scope) {
   }
 
   function checkSaved() {
-    if (blocked || !check) return;
-    void run(async current => { await review(current, check); });
+    if (blocked || !pending) return;
+    void run(async current => { await review(current, pending); });
   }
 
-  return { change, saveDraft, check, checkSaved, saveSeparately: () => saveDraft(conflict, true),
+  return { change, saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true),
     checkVersion: draftState === "save-unknown" && attemptedUpdate ? checkVersion : undefined };
 }
