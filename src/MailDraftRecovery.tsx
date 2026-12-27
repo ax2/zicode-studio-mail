@@ -2,25 +2,33 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { t } from "@zicode/studio-sdk";
 
 export type DraftState = "clean" | "dirty" | "save-unknown" | "checked" | "checked-dirty" | "update-missing"
-  | "conflict" | "delete-unknown" | "copied" | "recovered";
+  | "conflict" | "delete-unknown" | "delete-missing" | "delete-present" | "delete-present-dirty" | "copied" | "recovered";
 
 export function isDraftConflict(reason: unknown) {
   return String(reason).replace(/^Error:\s*/, "") === "mail_conflict";
 }
 
 export function needsDraftCopy(state: DraftState) {
-  return state === "conflict" || state === "delete-unknown";
+  return state === "conflict" || state === "delete-unknown" || state === "delete-missing";
 }
 
 export function hasDraftChanges(state: DraftState) {
   return state === "dirty" || state === "save-unknown" || state === "checked-dirty" ||
-    state === "update-missing" || needsDraftCopy(state);
+    state === "update-missing" || state === "delete-present-dirty" || needsDraftCopy(state);
 }
 
-const checkedMessages = {
+const checkedMessages: Partial<Record<DraftState, string>> = {
+  "delete-present": "The original draft is still there. Your text matches it.",
+  "delete-present-dirty": "The original draft is still there. You have unsaved changes.",
   checked: "Your text matches the saved version.",
   "checked-dirty": "The last update was saved. Your later edits still need saving.",
   "update-missing": "The saved version is unchanged. Save again to keep your edits.",
+};
+
+const copyWarnings = {
+  "delete-unknown": "Could not confirm whether the draft was deleted. Check the original without losing edits, or save a new draft without attachments or reply links.",
+  "delete-missing": "The original draft was not found. Your edits are still here. You can save a new draft without attachments or reply links.",
+  conflict: "This draft was changed or deleted elsewhere. You can save the recipient, subject and message in a new draft without attachments or reply links.",
 };
 
 export function MailDraftRecovery({ state, busy, hasError, onCopy, onCheckVersion }: {
@@ -37,22 +45,25 @@ export function MailDraftRecovery({ state, busy, hasError, onCopy, onCheckVersio
   const checking = useRef(false);
   useLayoutEffect(() => {
     if (busy) return;
-    const target = needsDraftCopy(state) ? copy.current : checking.current ? result.current ?? retry.current : null;
+    const target = checking.current ? result.current ?? retry.current ?? copy.current : copy.current;
     checking.current = false;
     if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
   }, [state, busy]);
 
-  if (onCheckVersion) return <button type="button" className="ui-button" ref={retry}
-    onClick={() => { checking.current = true; onCheckVersion(); }}>{t("Check saved version")}</button>;
-  if (!hasError && (state === "checked" || state === "checked-dirty" || state === "update-missing")) {
-    return <p role="status" tabIndex={-1} ref={result}>{t(checkedMessages[state])}</p>;
-  }
+  const checkingDeletion = state === "delete-unknown";
+  const check = onCheckVersion && <button type="button" className="ui-button" ref={retry}
+    aria-describedby={checkingDeletion ? warningId : undefined}
+    onClick={() => { checking.current = true; onCheckVersion(); }}>
+    {t(checkingDeletion ? "Check original draft" : "Check saved version")}
+  </button>;
   if (needsDraftCopy(state)) return <>
-    <p role="alert" id={warningId}>{t(state === "delete-unknown"
-      ? "Could not confirm whether the draft was deleted. Reload drafts to check, or save the recipient, subject and message in a new draft without attachments or reply links."
-      : "This draft was changed or deleted elsewhere. You can save the recipient, subject and message in a new draft without attachments or reply links.")}</p>
+    <p role="alert" id={warningId}>{t(copyWarnings[state])}</p>
+    {check}
     <button className="ui-button" type="button" ref={copy} aria-describedby={warningId} onClick={onCopy}>{t("Save as a new draft")}</button>
   </>;
+  if (check) return check;
+  const message = checkedMessages[state];
+  if (!hasError && message) return <p role="status" tabIndex={-1} ref={result}>{t(message)}</p>;
   if (hasError || (state !== "copied" && state !== "recovered")) return null;
   return <p role="status">{t(state === "recovered"
     ? "Saved as a new draft."
