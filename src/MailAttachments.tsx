@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 import { useMailAttachmentBatch } from "./MailAttachmentBatch";
+import type { AttachmentOrigin } from "./MailAttachmentOrigin";
 import { attachmentPositions, positionSuffix } from "./mail-attachment-names";
 
 export const MailPreviewActive = createContext(true);
@@ -53,11 +54,12 @@ export function MailAttachmentReturn() {
   }}>{t("Back to attachments")}</button>;
 }
 
-export function MailAttachments({ items, invoke, message, messageTitle, canDownload = true, stale = false, onStale, onReauthorize }: {
+export function MailAttachments({ items, invoke, message, messageTitle, origin, canDownload = true, stale = false, onStale, onReauthorize }: {
   items?: Attachment[];
   invoke?: Invoke;
   message: MessageRef;
   messageTitle?: string;
+  origin?: AttachmentOrigin;
   canDownload?: boolean;
   stale?: boolean;
   onStale?: () => void;
@@ -223,7 +225,7 @@ export function MailAttachments({ items, invoke, message, messageTitle, canDownl
           disabled={batch.busy || (!queued && (stale || !canDownload || batch.items.length >= batch.limit))}
           aria-label={`${t(queued ? "Remove attachment from queue" : "Queue attachment")} ${item.name}${suffix}`}
           onClick={() => batch.toggle({ name: item.name, position, part: item.id, selection, message, invoke,
-            description: messageTitle || ("uid" in message ? String(message.uid) : message.id) })}>
+            subject: messageTitle, origin })}>
           {t(queued ? "Remove attachment from queue" : "Queue attachment")}
         </button>}
       </li>;

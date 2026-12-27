@@ -739,6 +739,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
              <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
             {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
+                origin={{ address, directory: label === "INBOX" ? label : labels.find(item => item.id === label)?.name, sender: message.from }}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {
                   if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));

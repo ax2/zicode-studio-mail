@@ -89,9 +89,9 @@ export function mailError(error:unknown) {
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
 }
-export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,isolated,readingLayout,onOpenFolder,folderRefreshInterval}:{
+export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,isolated,readingLayout,onOpenFolder,folderRefreshInterval}:{
   autoMarkRead?: boolean;
-  id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
+  address?:string;id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
@@ -572,6 +572,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
             {activity === "offline-body" && !cacheWait.notice && <p role="status">{t("Loading…")}</p>}
             {body?<>{body.bodyLimited && <p>{t("Some message text exceeds the reading limit.")}</p>}
               <MailAttachments key={JSON.stringify(selected)} items={body.attachments} invoke={invoke} message={{accountId:id,...selected}} messageTitle={body.summary?.subject ?? chosen.subject}
+                origin={{ address, directory: folder === "INBOX" ? folder : folders.find(item => item.id === folder)?.name,
+                  sender: body.summary?.sender ?? chosen.sender }}
                 canDownload={canReadFromServer} stale={attachmentRefresh === selected}
                 onReauthorize={onReadRejection && (() => { if (live.current) onReadRejection(true); })} onStale={() => {
                   if (live.current && activeMessage.current === selected) setAttachmentRefresh(selected);

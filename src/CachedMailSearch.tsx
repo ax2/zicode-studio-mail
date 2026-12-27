@@ -631,6 +631,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
 
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
+          origin={{ address: reading.hit.address, directory: reading.hit.folder, sender: reading.hit.sender }}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
           onReauthorize={onReadRejected && (() => { onReadRejected(reading.hit.account, reading.hit.provider); })}
           onStale={() => {
