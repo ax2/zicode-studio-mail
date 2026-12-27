@@ -79,10 +79,10 @@ export function MailDraftList({ drafts, selected, disabled, onSelect, children }
       {results.map((draft, index) => {
         const { title, detail } = draftLabel(draft, untitled);
         const number = draftNumber(positions.get(draft));
-        const description = detail ? id + "-" + index : undefined;
+        const description = detail ? `${id}-${index}` : undefined;
         return <li key={draft.id}>
           <button type="button" className="ui-button" disabled={disabled} aria-pressed={selected === draft.id}
-            aria-label={number ? title + " · " + number : title} aria-describedby={description} onClick={() => onSelect(draft)}>
+            aria-label={number ? `${title} · ${number}` : title} aria-describedby={description} onClick={() => onSelect(draft)}>
             <span className="mail-draft-title">
               <bdi translate="no" title={title}>{title}</bdi>
               {number && <span className="mail-draft-number">{number}</span>}

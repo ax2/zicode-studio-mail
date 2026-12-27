@@ -29,7 +29,9 @@ export function draftPositions(drafts: Draft[], untitled: string) {
     if (group.length < 2) continue;
     // The saved IDs are unique and stable. Only the position is shown to the user.
     group.sort(({ id: left = "" }, { id: right = "" }) => left === right ? 0 : left < right ? -1 : 1);
-    group.forEach((draft, i) => positions.set(draft, { index: i + 1, total: group.length }));
+    for (const [index, draft] of group.entries()) {
+      positions.set(draft, { index: index + 1, total: group.length });
+    }
   }
   return positions;
 }

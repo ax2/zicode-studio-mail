@@ -55,10 +55,10 @@ it.each([
 ])("numbers indistinguishable Chinese draft labels with subject '%s' and recipient '%s'", (subject, recipient, title) => {
   setLocale("zh-CN");
   const a = { ...first, subject, recipient };
-  const b = { ...second, subject: " " + subject, recipient: recipient + " " };
+  const b = { ...second, subject: ` ${subject}`, recipient: `${recipient} ` };
   render(list([a, b]));
-  expect(button(title + " · 同名草稿 1/2")).toBeTruthy();
-  expect(button(title + " · 同名草稿 2/2")).toBeTruthy();
+  expect(button(`${title} · 同名草稿 1/2`)).toBeTruthy();
+  expect(button(`${title} · 同名草稿 2/2`)).toBeTruthy();
   expect(draftDeletePrompt([b, a], b)).toContain("同名草稿 2/2");
 });
 
