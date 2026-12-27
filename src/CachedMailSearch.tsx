@@ -15,6 +15,7 @@ import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import type { SearchTargets } from "./MailListActions";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
+import { useRefreshMailStars } from "./mail-star-snapshots";
 import type { Invoke } from "./index";
 
 function subscribeConnectionChange(update: () => void) {
@@ -284,6 +285,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       clear();
     }
   }, [folder, folders, clear]);
+  const refreshStars = useRefreshMailStars();
   const search = useCallback(async (start: number, background = false, button?: HTMLButtonElement, view?: SearchFilters, starMode = stars) => {
     const criteria = view ?? (filtered || (!query.trim() && folder) ? { ...filters, folder } : null);
     if ((criteria || starMode) && !scope) return;
@@ -323,6 +325,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         results = await readPage(nextOffset);
         if (version !== searchGeneration.current) return;
       }
+      if (!background || button) refreshStars?.(scope ? [scope] : results.items.map(hit => hit.account));
       const selected = readingRequest.current?.hit;
       const changedPage = nextOffset !== displayedOffset.current;
       const selectedWasRemoved = selected && updatedAccounts.current.has(selected.account) &&
@@ -354,7 +357,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading]);
+  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, refreshStars]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;
