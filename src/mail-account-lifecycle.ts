@@ -1,5 +1,6 @@
 import type { Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
+import { preserveImageBlock, saveImagePreference } from "./mail-image-preference";
 import type { Dispatch, SetStateAction } from "react";
 import { t } from "@zicode/studio-sdk";
 import { defaultDirectory, type MailDirectoryChange, type MailSource } from "./mail-directory-state";
@@ -143,10 +144,10 @@ export function mailAccountActions({ source, accounts, setAccounts, account, gma
         if (id === account) await load(preferredAccount(remaining), isCurrent);
         if (isCurrent() && revocationUnconfirmed) setError(t("Disconnected on this device. Review Google account permissions to confirm revocation."));
       } else if (action.kind === "setRemoteImages") {
-        const receipt = await invoke<{ remoteImages: boolean }>({ ...action, account: id });
-        if (receipt.remoteImages !== action.enabled) throw Error("mail_storage");
-        if (!isCurrent()) return;
-        setAccounts(rows => rows.map(row => row.id === id ? { ...row, remoteImages: receipt.remoteImages } : row));
+        completed = await saveImagePreference(invoke, target, action.enabled, isCurrent, (remoteImages, imageBlock) => {
+          setAccounts(rows => rows.map(row => row.id === id ? { ...row, remoteImages, imageBlock } : row));
+        });
+        return;
       } else if (action.kind === "updateAccount") {
         const { displayName } = await invoke<{ displayName: string }>({ ...action, account: id });
         if (!isCurrent()) return;
@@ -180,7 +181,7 @@ export function mailAccountActions({ source, accounts, setAccounts, account, gma
           const refreshed = rows.map(row => {
             const directory = binding.directories.get(row.id) ?? row.directory;
             if (directory) binding.directories.set(row.id, directory);
-            return { ...row, directory };
+            return { ...preserveImageBlock(row, accounts), directory };
           });
           setAccounts(refreshed);
         }

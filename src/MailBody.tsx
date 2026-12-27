@@ -3,6 +3,7 @@ import { t } from "@zicode/studio-sdk";
 import { allowedImageData, type InlineMailImage, inlineImageId, maxRemoteImages, remoteImageUrl, useRemoteMailImages } from "./mail-body-images";
 import { MailLinkContext, MailLinkReview } from "./MailLinkReview";
 import { mailLinkUrl, mailTextLinks } from "./mail-link-url";
+import { MailImageBlockNotice } from "./MailImageBlockNotice";
 
 const formatting = new Set("p div span br hr b strong i em u s small sub sup h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code table thead tbody tfoot tr th td".split(" "));
 const skip = new Set("script style template head title noscript iframe object embed form input button select textarea audio video source link meta base".split(" "));
@@ -120,12 +121,13 @@ export function MailBody({ text, html, inlineImages = noInlineImages, account, o
     // Rejected or unreadable HTML falls back to plain text. Never fetch its resources.
     return { content, urls: content ? [...candidates] : [] };
   }, [template, inlineImages, link]);
-  const { sources: remote, choose, showOnce, scope } = useRemoteMailImages(account, html, initial.urls);
+  const { sources: remote, choose, showOnce, scope, block } = useRemoteMailImages(account, html, initial.urls);
   const formatted = useMemo(() => template && remote ? formatBody(template, inlineImages, remote, link) : initial.content,
     [template, inlineImages, remote, link, initial]);
   const plain = useMemo(() => text ? linkText(text, link) : null, [text, link]);
   if (!formatted && text === null) return <p>{t("This email has no plain-text body. Remote content is not loaded.")}</p>;
   return <>
+    {formatted && block && <MailImageBlockNotice {...block} />}
     {formatted && choose && account && <MailImageChoice scope={scope} account={account} choose={choose} showOnce={showOnce}/>}
     {formatted ? <div ref={observe} className="mail-read-body" translate="no">{formatted}</div>
       : <pre ref={text?.trim() ? observe : undefined} className="mail-read-body" translate="no">{plain ?? t("Empty message")}</pre>}
