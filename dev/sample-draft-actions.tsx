@@ -19,9 +19,10 @@ export function sampleDraftControl(local: Invoke, zh: boolean): SampleDraftContr
         }}
         onClick={event => {
           if (event.detail > 1) return;
-          onChange(event.currentTarget, target => local({
-            kind: "sampleDraftAttachment", ...target, action: file ? "remove" : "add",
-          }));
+          onChange(event.currentTarget, {
+            intent: file ? { kind: "remove", id: file.id } : { kind: "add", file: sampleFile },
+            run: target => local({ kind: "sampleDraftAttachment", ...target, action: file ? "remove" : "add" }),
+          });
         }}>{label}</button>
       <small id={detail} role="status">
         {status} · <bdi translate="no">{sampleFile.name}</bdi> · {sampleFile.size} B

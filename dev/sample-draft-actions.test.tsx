@@ -91,3 +91,28 @@ it.each([[false, true], [true, false]])("requires isolation and explicit support
   expect(screen.queryByRole("button", { name: add })).toBeNull();
   expect(!!screen.queryByRole("button", { name: "Add attachment" })).toBe(!isolated);
 });
+
+it.each(["add", "remove"])("keeps the sample action available after a conflicting %s changed only another file", async action => {
+  const local = memoryMail();
+  const other = { id: "another-file", name: "sample-note.txt", size: 28 };
+  let writes = 0;
+  const invoke = (async (request: Record<string, unknown>) => {
+    if (request.kind === "sampleDraftAttachment") {
+      writes++;
+      throw Error("mail_conflict");
+    }
+    if (request.kind === "drafts") {
+      const rows = await local<{ revision: number }[]>(request);
+      const sample = { ...other, id: "sample-note-v1" };
+      return rows.map(row => ({ ...row, revision: row.revision + writes,
+        attachments: [...(action === "remove" ? [sample] : []), ...(writes ? [other] : [])] }));
+    }
+    return local(request);
+  }) as Invoke;
+  await open(invoke);
+  const label = action === "remove" ? remove : add;
+  await act(async () => { fireEvent.click(button(label)); });
+  expect(screen.getByRole("alert").textContent).toContain(action === "add" ? "was not added" : "is still in");
+  expect(button(label).matches(":disabled")).toBe(false);
+  expect(writes).toBe(1);
+});
