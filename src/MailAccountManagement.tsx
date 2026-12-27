@@ -14,6 +14,7 @@ export type MailAccount = {
   displayName?: string;
   isDefault?: boolean;
   remoteImages?: boolean;
+  imageBlock?: import("./mail-image-preference").ImageBlock;
   signatures?: import("./MailSignatureEditor").MailSignatures;
   draftCount?: number;
 };
