@@ -60,7 +60,9 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   const undecided = Boolean(row && row.remoteImages === undefined && policy?.choose && urls.length);
   // A render may rebuild the same list. A new profile or message always needs its own decision.
   const urlKey = JSON.stringify(urls);
-  const scope = useMemo(() => ({ urls }), [invoke, account, html, urlKey]);
+  const scope = useMemo(() => ({
+    invoke, account, html, urls: JSON.parse(urlKey) as string[],
+  }), [invoke, account, html, urlKey]);
   const [single, setSingle] = useState<typeof scope>();
   const once = undecided && active && single === scope;
   useEffect(() => {
@@ -71,6 +73,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   useEffect(() => {
     // Displayed bytes belong to this request scope. Hiding a pane with an
     // account grant keeps the same effect, but revoking a grant retires it.
+    const { invoke, account } = scope;
     setImages(null);
     if (!allowed || !invoke || !account || !scope.urls.length) return;
     const sources = new Map<string, string>();
@@ -120,7 +123,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
       window.removeEventListener("online", retry);
       document.removeEventListener("visibilitychange", retry);
     };
-  }, [account, allowed, invoke, once, scope]);
+  }, [allowed, once, scope]);
   return {
     scope,
     sources: allowed && images?.scope === scope ? images.sources : undefined,

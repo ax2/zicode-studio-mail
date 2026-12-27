@@ -1,8 +1,8 @@
-import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { GmailAccess, GmailGrantLoss } from "./GmailInbox";
 import type { MessageRef } from "./MailAttachments";
-import type { MailManagementReceipt } from "./MailMessageActions";
+import { requireMailConfirmation, type MailManagementReceipt } from "./mail-management-receipt";
 import type { MailSource } from "./mail-directory-state";
 import type { Invoke } from "./index";
 
@@ -26,12 +26,38 @@ export function useSearchReadChange(listener: Listener) {
   }, [target, listener]);
 }
 
-export function SearchReadAction({ message, invoke, describe, unread, blocked, writing, onWriting, onConfirmed, onUncertain, markRead, cancelAutoRead }: {
+export type SampleReadControl = ComponentType<{
+  messages: MessageRef[];
+  unread?: boolean;
+  blocked: boolean;
+  onSaved: (unread: boolean) => void;
+}>;
+export const MailSampleRead = createContext<SampleReadControl | undefined>(undefined);
+
+export function useSampleRead() {
+  const Control = useContext(MailSampleRead);
+  const target = useContext(Inbox)?.target;
+  return { Control, target };
+}
+
+type ReadActionProps = {
   writing: boolean; onWriting: (writing: boolean) => void;
   markRead: RefObject<((signal: AbortSignal) => void) | null>; cancelAutoRead: () => void;
   message: MessageRef; invoke: Invoke; describe: (reason: unknown) => string;
   unread: boolean; blocked: boolean; onConfirmed: (unread: boolean) => void; onUncertain: () => void;
-}) {
+};
+
+export function SearchReadAction(props: ReadActionProps) {
+  const { Control, target } = useSampleRead();
+  if (!Control) return <ProviderReadAction {...props} />;
+  return <Control messages={[props.message]} unread={props.unread} blocked={props.blocked}
+    onSaved={unread => {
+      target?.current?.(props.message, unread);
+      props.onConfirmed(unread);
+    }} />;
+}
+
+function ProviderReadAction({ message, invoke, describe, unread, blocked, writing, onWriting, onConfirmed, onUncertain, markRead, cancelAutoRead }: ReadActionProps) {
   const [checking, setChecking] = useState(false);
   const pending = checking || writing;
   const [error, setError] = useState("");
@@ -90,9 +116,7 @@ export function SearchReadAction({ message, invoke, describe, unread, blocked, w
         ? { kind: "modifyMessages", accountId, ids: [id], addLabels: request.unread ? [] : ["UNREAD"], removeLabels: request.unread ? ["UNREAD"] : [] }
         : { kind: "setRead", accountId, folder: message.folder ?? "INBOX", uidValidity: message.uidValidity, uids: [id], read: request.unread });
       if (!isCurrent()) return;
-      if (!receipt || receipt.error || receipt.incomplete.length || receipt.unknown.length || !receipt.completed.includes(id)) {
-        throw Error(receipt?.error ?? "mail_management_failed");
-      }
+      requireMailConfirmation([id], receipt);
       target?.current?.(message, !request.unread);
       onConfirmed(!request.unread);
     } catch (reason) {

@@ -2,6 +2,8 @@ import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
+import { useAutomaticBodyDownload } from "./mail-body-download";
+import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { unconfirmedDraft } from "./mail-draft-list";
@@ -9,7 +11,8 @@ import { type FolderRefreshInterval, retainLoadedMessages, useMailboxRefresh } f
 import { MailAttachments, MailAttachmentReturn, type Attachment } from "./MailAttachments";
 import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
-import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading, MailUnreadFilter } from "./MailMessageHeader";
+import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
+import { useMailListFilters } from "./use-mail-list-filters";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
@@ -101,13 +104,16 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   const grant = grantLoss === "connection" ? none :
     grantLoss === "sending" ? { ...savedGrant, send: false } : savedGrant;
   const [labels,setLabels]=useState<Label[]>([]);
-  const [unreadLabel, setUnreadLabel] = useState<string | null>(null);
-  const unreadOnly = unreadLabel === label;
-  const visibleMessages = unreadOnly ? page?.items.filter(message => message.unread === true) : page?.items;
-  const managementSelection = useMailMessageSelection(JSON.stringify([id, label, unreadOnly]), visibleMessages?.map(item => item.id) ?? []);
+  const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
+  const list = useMailListFilters(page?.items, [id, label], row =>
+    body?.id === row.id && body.attachments?.length ? true : row.hasAttachments);
+  const managementSelection = useMailMessageSelection(
+    JSON.stringify([id, label, list.unread, list.attachments]), list.visible.map(item => item.id),
+  );
   const manageOptions = {
     scope: managementSelection.scope,
     confirmingTrash: managementSelection.confirmingTrash,
+    sample: { message: (messageId: string) => ({ accountId: id, id: messageId }), clear: managementSelection.clear },
     disabled: grant.modify !== true,
     archive: label === "INBOX",
     trash: label !== "TRASH",
@@ -115,7 +121,6 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       ? labels.filter(item => item.type === "user" && item.id !== label) : [],
   };
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
-  const [message,setMessage]=useState<Message|null>(null),[body,setBody]=useState<Body|null>(null);
   const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
   const activeBody = useRef(body);
   activeBody.current = body;
@@ -529,16 +534,20 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     if (operation.current || (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
     autoRead.begin(m.unread);
     setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
+    const mayDownload = mode === "open" ? autoDownload.begin() : undefined;
     const target = { accountId: id, id: m.id };
     void run("read", async isCurrent => {
       if (mode !== "download") {
         let cached: Body | null;
-        try { cached = await invoke<Body | null>({ kind: "cachedBody", ...target }); }
-        catch {
+        try {
+          const result = await cacheWait.read(invoke<Body | null>({ kind: "cachedBody", ...target }));
+          if (result === cancelledBodyLookup) return null;
+          cached = result;
+        } catch {
           if (isCurrent()) setLocalBodyFailed(true);
           return { body: null, fresh: false };
         }
-        const canRefresh = mode !== "cache" && autoDownloadMessageBody && canAutoReadBody && navigator.onLine && isCurrent();
+        const canRefresh = mayDownload?.() && isCurrent();
         if (cached) {
           if (!canRefresh || !needsInlineImages(cached)) return { body: cached, fresh: false };
           // Older cached HTML may reference MIME parts that were never collected.
@@ -549,6 +558,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       }
       return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
     }, result => {
+      if (!result) { setMessage(null); return; }
       if (result.fresh && result.body) acceptFreshBody(m.id, result.body);
       else setBody(result.body);
     });
@@ -581,6 +591,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         removeLabels: action.kind === "move" ? [label] : action.kind === "archive" ? ["INBOX"] : action.read ? ["UNREAD"] : [],
       };
     void run("manage", active => reconcileMailMutation(
+      ids,
       () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
       () => readManagedPage("list"),
       () => readManagedPage("cachedPage"),
@@ -596,8 +607,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         setMessage(retained ?? null);
         if (!retained) setBody(null);
       },
-      receipt => {
-        if (action.kind !== "read" || !ids.every(key => receipt.completed.includes(key))) return false;
+      () => {
+        if (action.kind !== "read") return false;
         applyReadState(ids, !action.read);
         managementSelection.clear(ids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
@@ -612,7 +623,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
-  const canAutoReadBody = (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true;
+  const cacheWait = useMailBodyWait(invoke, id);
+  const autoDownload = useAutomaticBodyDownload(autoDownloadMessageBody &&
+    (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true);
   const prefetch = body && message && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
     ? nextMessage(page?.items, message, (a, b) => a.id === b.id) : undefined;
   useMailBodyPrefetch(prefetch && JSON.stringify([id, label, prefetch.id]), async current => {
@@ -684,8 +697,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
     <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}>
+      {cacheWait.notice}
       <MailInboxLayout
-        onLeaveReader={autoRead.cancel}
+        onLeaveReader={() => { autoRead.cancel(); autoDownload.cancel(); }}
         layout={readingLayout}
         directoryKey={label}
         header={<MailListActions name={label === "INBOX" ? t("Inbox") : labels.find(item => item.id === label)?.name ?? label}
@@ -703,17 +717,13 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </MailboxDirectory>}
         messages={openReader => <>
           {page?<>
-            {(unreadOnly || page.items.some(item => typeof item.unread === "boolean")) &&
-              <MailUnreadFilter checked={unreadOnly} onChange={value => setUnreadLabel(value ? label : null)} />}
-            {!visibleMessages?.length && <p role={unreadOnly ? "status" : undefined}>
-              {t(unreadOnly ? "No known unread messages loaded." : "No messages on this page.")}
-            </p>}
+            {list.controls}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
-            <ul className="mail-inbox-list">{visibleMessages?.map(m=><li className="mail-message-row" key={m.id}>
+            <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={m.id}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />
               <button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}>
                 <MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
-                  hasAttachments={m.hasAttachments || Boolean(body?.id === m.id && body.attachments?.length)} />
+                  hasAttachments={list.hasFiles(m)} />
               </button>
               <MailStar message={{ accountId: id, id: m.id }} starred={m.starred} subject={m.subject} />
             </li>)}</ul>
@@ -726,7 +736,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
-             <MailMessageActions ids={[message.id]} onAction={manage} {...manageOptions} />
+             <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
             {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
@@ -756,8 +766,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}
       />
+      {!authorizationFailure && notice && <p role="status">{notice}</p>}
     </fieldset>
-    {!authorizationFailure&&notice&&<p role="status">{notice}</p>}
     {embedded && authorization}
   </section>
 }

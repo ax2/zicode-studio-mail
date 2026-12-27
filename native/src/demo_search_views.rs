@@ -1,5 +1,5 @@
 //! Saved filters for the isolated host. Keywords and message content are never part of a view.
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -24,9 +24,21 @@ pub(crate) struct Filters {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Action {
     List,
-    Save { name: String, filters: Filters },
-    Rename { id: String, name: String },
-    Delete { id: String },
+    Save {
+        name: String,
+        filters: Filters,
+    },
+    Rename {
+        id: String,
+        name: String,
+        #[serde(rename = "expectedName")]
+        expected_name: Option<String>,
+    },
+    Delete {
+        id: String,
+        #[serde(rename = "expectedName")]
+        expected_name: Option<String>,
+    },
 }
 
 pub(super) fn operate(
@@ -42,6 +54,30 @@ pub(super) fn operate(
     if let Action::Save { name, .. } | Action::Rename { name, .. } = &action {
         if name.trim().is_empty() || name.trim().encode_utf16().count() > 64 {
             return Err("mail_invalid".into());
+        }
+    }
+    // The immediate transaction keeps the name check and its write together.
+    if let Action::Rename {
+        id,
+        expected_name: Some(expected),
+        ..
+    }
+    | Action::Delete {
+        id,
+        expected_name: Some(expected),
+    } = &action
+    {
+        let current: String = tx
+            .query_row(
+                "SELECT name FROM demo_search_views WHERE scope=? AND account=? AND id=?",
+                params![scope, account, id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| "mail_storage")?
+            .ok_or("mail_view_missing")?;
+        if &current != expected {
+            return Err("mail_view_changed".into());
         }
     }
     let write_error = |error: rusqlite::Error| {
@@ -79,7 +115,7 @@ pub(super) fn operate(
             .map_err(write_error)?;
             Some(id)
         }
-        Action::Rename { id, name } => {
+        Action::Rename { id, name, .. } => {
             let changed = tx
                 .execute(
                     "UPDATE demo_search_views SET name=? WHERE scope=? AND account=? AND id=?",
@@ -91,7 +127,7 @@ pub(super) fn operate(
             }
             Some(id)
         }
-        Action::Delete { id } => {
+        Action::Delete { id, .. } => {
             let changed = tx
                 .execute(
                     "DELETE FROM demo_search_views WHERE scope=? AND account=? AND id=?",
@@ -123,7 +159,7 @@ pub(super) fn operate(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "mail_storage")?;
     tx.commit().map_err(|_| "mail_storage")?;
-    Ok(json!({"views": views, "selected": selected}))
+    Ok(json!({"views": views, "selected": selected, "supportsExpectedName": true}))
 }
 
 #[cfg(test)]

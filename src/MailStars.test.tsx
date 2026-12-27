@@ -14,6 +14,16 @@ const imap = { accountId: "a", folder: "Archive", uidValidity: 8, uid: 42 };
 const buttons = (name: string) => screen.getAllByRole<HTMLButtonElement>("button", { name });
 const click = (name: string) => fireEvent.click(buttons(name)[0]);
 
+function stagedStore(revision: string) {
+  let rows: object[] = [];
+  return vi.fn(async ({ action }) => {
+    if (action.kind === "list") return rows;
+    if (action.kind !== "stage") throw Error("Unexpected local operation");
+    rows = [{ ...action, revision }];
+    return { revision };
+  });
+}
+
 it("persists an offline intent shared by the list and reader, and retries only once after reopening", async () => {
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   let rows: object[] = [];
@@ -56,7 +66,7 @@ it("persists an offline intent shared by the list and reader, and retries only o
 });
 
 it("isolates IMAP folders, UID validity and account; uncertain receipts remain retryable", async () => {
-  const local = vi.fn(async ({ action }) => action.kind === "stage" ? { revision: "pending" } : []);
+  const local = stagedStore("pending");
   const remote = vi.fn(async ({ kind }) => kind === "credentialStatus" ? { enabled: true, configured: true }
     : { completed: [], unknown: [42], incomplete: [], error: "mail_management_failed" });
   render(<MailStars local={local as Invoke} alibaba={remote as Invoke} accounts={accounts}>
@@ -71,13 +81,21 @@ it("isolates IMAP folders, UID validity and account; uncertain receipts remain r
   expect(buttons("Remove star")).toHaveLength(1);
   expect(buttons("Star message")).toHaveLength(3);
   expect(remote).toHaveBeenLastCalledWith({ kind: "setStar", ...imap, starred: true });
-  expect(local).toHaveBeenLastCalledWith({ kind: "stars", account: "a",
+  expect(local.mock.calls.map(([r]) => [r.account, r.action.kind])).toEqual([
+    ["a", "list"], ["g", "list"], ["a", "stage"], ["a", "list"], ["a", "list"],
+  ]);
+  expect(local).toHaveBeenCalledWith({ kind: "stars", account: "a",
     action: { kind: "stage", folder: "Archive", epoch: 8, id: "42", starred: true } });
 });
 
 it("adopts an offline cancellation that superseded a retry during authorization", async () => {
   let pending = { id: "42", folder: "", epoch: 0, starred: true, revision: "original" };
-  const local = vi.fn(async ({ action }) => action.kind === "list" ? [pending] : null);
+  let cleared = false;
+  const local = vi.fn(async ({ action }) => {
+    if (action.kind === "list") return cleared ? [] : [pending];
+    cleared = action.kind === "confirm" && action.revision === pending.revision;
+    return { confirmed: cleared };
+  });
   let authorize!: () => void;
   const grant = new Promise(resolve => { authorize = () => resolve({ connected: true, modify: true }); });
   const gmail = vi.fn(async ({ kind }) => kind === "status" ? grant
@@ -95,7 +113,8 @@ it("adopts an offline cancellation that superseded a retry during authorization"
   await waitFor(() => expect(screen.queryByText("Star not synced · Retry")).toBeNull());
   expect(gmail).toHaveBeenLastCalledWith({ kind: "modifyMessages", accountId: "g", ids: ["42"],
     addLabels: [], removeLabels: ["STARRED"] });
-  expect(local).toHaveBeenLastCalledWith({ kind: "stars", account: "g", action: { kind: "confirm", revision: "cancel" } });
+  expect(local).toHaveBeenCalledWith({ kind: "stars", account: "g", action: { kind: "confirm", revision: "cancel" } });
+  expect(local.mock.calls.map(([r]) => r.action.kind)).toEqual(["list", "list", "list", "confirm", "list"]);
 });
 
 it("drops a retry already cleared elsewhere without writing or confirming again", async () => {
@@ -157,7 +176,7 @@ it("does not confirm or broadcast an old receipt into the replacement profile", 
     let finish!: (value: unknown) => void;
     const pending = new Promise(resolve => { finish = resolve; });
     const remote = vi.fn(async ({ kind }) => kind === "status" ? { connected: true, modify: true } : pending);
-    const old = vi.fn(async ({ action }) => action.kind === "stage" ? { revision: "original" } : []);
+    const old = stagedStore("original");
     const replacement = vi.fn().mockResolvedValue([]);
     const stars = (local: Invoke) => <MailStars accounts={accounts} local={local} gmail={remote as Invoke}>
       <MailStar subject="Shared" message={message} />
@@ -168,7 +187,7 @@ it("does not confirm or broadcast an old receipt into the replacement profile", 
     await waitFor(() => expect(remote).toHaveBeenCalledTimes(2));
     app.rerender(stars(replacement));
     await act(async () => finish({ completed: ["42"], incomplete: [], unknown: [] }));
-    expect(old.mock.calls.map(([r]) => r.action.kind)).toEqual(["list", "stage"]);
+    expect(old.mock.calls.map(([r]) => r.action.kind)).toEqual(["list", "stage", "list"]);
     expect(replacement).toHaveBeenCalledOnce();
     expect(buttons("Star message")[0].disabled).toBe(false);
     expect(updated).not.toHaveBeenCalled();

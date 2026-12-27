@@ -52,13 +52,6 @@ function HeaderTime({ date, compact = false }: { date: Date; compact?: boolean }
   return <time dateTime={date.toISOString()}>{text}</time>;
 }
 
-export function MailUnreadFilter({ checked, onChange }: { checked: boolean; onChange: (value: boolean) => void }) {
-  return <label className="mail-unread-filter">
-    <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />
-    {t("Unread only")}
-  </label>;
-}
-
 export function MailReadStatus({ unread }: { unread?: boolean }) {
   if (typeof unread !== "boolean") return null;
   return <span className={unread ? "mail-message-unread" : "mail-message-read"}>{t(unread ? "Unread" : "Read")}</span>;

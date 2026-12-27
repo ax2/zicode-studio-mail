@@ -20,8 +20,9 @@ export function MailDraftRecovery({ state, busy, hasError, onCopy }: {
   const warningId = useId();
   const copy = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
+    if (busy || !needsDraftCopy(state)) return;
     const button = copy.current;
-    if (!busy && button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
   }, [state, busy]);
 
   if (needsDraftCopy(state)) return <>

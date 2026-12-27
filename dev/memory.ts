@@ -1,18 +1,16 @@
 import type { Draft, Invoke } from "../src";
 import type { MailAccount } from "../src/MailAccountManagement";
-import type { SearchFilters } from "../src/MailSearchViews";
+import type { SavedView, ViewAction } from "../src/mail-view-changes";
 import { accounts, type PendingStar } from "./fixtures";
+import { memoryReadFlags } from "./sample-read";
 
-type View = { id: string; name: string; filters: SearchFilters };
-type ViewAction = { kind: "list" } | { kind: "save"; name: string; filters: SearchFilters }
-  | { kind: "rename"; id: string; name: string } | { kind: "delete"; id: string };
-
-function editViews(views: View[], action: ViewAction) {
+function editViews(views: SavedView[], action: ViewAction) {
   let selected: string | null = null;
   let index = -1;
   if (action.kind === "rename" || action.kind === "delete") {
     index = views.findIndex(row => row.id === action.id);
     if (index < 0) throw Error("mail_view_missing");
+    if (action.expectedName !== undefined && views[index].name !== action.expectedName) throw Error("mail_view_changed");
   }
   if (action.kind === "save" || action.kind === "rename") {
     const name = action.name.trim();
@@ -32,14 +30,15 @@ function editViews(views: View[], action: ViewAction) {
   } else if (action.kind === "delete") {
     views.splice(index, 1);
   } else if (action.kind !== "list") throw Error("mail_invalid");
-  return { views: structuredClone(views), selected };
+  return { views: structuredClone(views), selected, supportsExpectedName: true };
 }
 
 export function memoryMail(): Invoke {
   const rows: MailAccount[] = structuredClone(accounts);
   const drafts = new Map<string, Draft[]>();
+  const readFlags = memoryReadFlags();
   const stars = new Map<string, PendingStar[]>();
-  const views = new Map<string, View[]>();
+  const views = new Map<string, SavedView[]>();
   const preferences = { autoMarkRead: false, autoDownloadMessageBody: true, pageSize: 20, showMessageSnippet: true };
   const panes = { directory: 272, layout: "columns", columns: 39, rows: 44 };
   let minutes = 0;
@@ -69,6 +68,9 @@ export function memoryMail(): Invoke {
         views.set(account, saved);
         return result;
       }
+      case "sampleRead":
+        if (r.account !== account) throw Error("mail_invalid");
+        return readFlags(account, r.action as Parameters<typeof readFlags>[1]);
       case "stars": {
         const action = r.action as { kind: "list" } | ({ kind: "stage" } & Omit<PendingStar, "revision">);
         const pending = stars.get(account) ?? [];
