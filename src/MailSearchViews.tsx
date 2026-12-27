@@ -25,7 +25,7 @@ function SavedFilters({ filters, folderName, gmail }: {
   const location = !folder ? t(gmail ? "All Gmail labels" : "All folders")
     : folder === "INBOX" ? t("Inbox") : folderName || folder;
   return <section className="mail-view-preview" aria-labelledby={heading} aria-live="polite">
-    <strong id={heading}>{t("Saved filters")}</strong>
+    <strong id={heading}>{t("Saved mail filters")}</strong>
     <dl>
       <dt>{t(gmail ? "Gmail label" : "IMAP folder")}</dt>
       <dd translate="no"><bdi>{location}</bdi></dd>

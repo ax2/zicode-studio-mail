@@ -85,7 +85,7 @@ it("previews stored conditions independently of pending input without running a 
   await screen.findByText(view.name);
   change("Filter by sender", "Different sender");
   change("Saved searches", view.id);
-  const preview = () => screen.getByRole("region", { name: "Saved filters" });
+  const preview = () => screen.getByRole("region", { name: "Saved mail filters" });
   for (const text of ["Gmail label", "Team archive", "Team", filters.start, filters.end]) {
     expect(within(preview()).getByText(text)).toBeTruthy();
   }
@@ -95,7 +95,7 @@ it("previews stored conditions independently of pending input without running a 
   expect(preview().textContent).toContain("All Gmail labels");
   expect(preview().textContent).not.toMatch(/Team|Through date/);
   change("Search scope", second.id);
-  expect(screen.queryByRole("region", { name: "Saved filters" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Saved mail filters" })).toBeNull();
   expect(invoke).toHaveBeenCalledOnce();
 });
 
@@ -211,7 +211,7 @@ it("does not widen a missing folder to the whole account and rejects reversed da
   click("Filters and saved searches");
   await screen.findByText(view.name);
   change("Saved searches", view.id);
-  const preview = screen.getByRole("region", { name: "Saved filters" });
+  const preview = screen.getByRole("region", { name: "Saved mail filters" });
   expect(preview.textContent).toContain("IMAP folder");
   expect(preview.textContent).toContain("Archive");
   click("Run saved search");
