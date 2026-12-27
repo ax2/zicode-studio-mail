@@ -3,6 +3,7 @@ import type { MailAccount } from "../src/MailAccountManagement";
 import type { SavedView, ViewAction } from "../src/mail-view-changes";
 import { accounts, type PendingStar } from "./fixtures";
 import { memoryReadFlags } from "./sample-read";
+import { updateSampleFile } from "./sample-draft-file";
 
 function editViews(views: SavedView[], action: ViewAction) {
   let selected: string | null = null;
@@ -82,12 +83,13 @@ export function memoryMail(): Invoke {
           ...pending.filter(row => row.id !== id || row.folder !== folder || row.epoch !== epoch)]);
         return { revision };
       }
+      case "sampleDraftAttachment": return updateSampleFile(list, r);
       case "save": {
         const previous = list.find(item => item.id === r.id);
         if (r.id ? !previous || previous.revision !== r.revision : r.revision !== 0) throw Error("mail_conflict");
         const id = previous?.id ?? crypto.randomUUID();
         const revision = Number(r.revision) + 1;
-        const draft = { id, revision, body: String(r.body), subject: String(r.subject), recipient: String(r.recipient) };
+        const draft = { ...previous, id, revision, body: String(r.body), subject: String(r.subject), recipient: String(r.recipient) };
         drafts.set(account, [draft, ...list.filter(item => item.id !== id)]);
         return { id, revision };
       }

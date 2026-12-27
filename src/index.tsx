@@ -22,6 +22,7 @@ import { draftDeletePrompt } from "./mail-draft-delete";
 import { MailDraftDeleteButton } from "./MailDraftDeleteButton";
 import {MailDelivery} from "./MailDelivery";
 import { MailDraftList } from "./MailDraftList";
+import { MailDraftAttachments, type DraftAttachmentChange, type SampleDraftControl } from "./MailDraftAttachments";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
@@ -55,10 +56,11 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
-export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,isolated = false,workspaceActive = true}:{
+export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,isolated = false,sampleDraftFile: SampleDraftFile,workspaceActive = true}:{
   invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;isolated?:boolean;
   openDefaultBrowserSettings?: () => Promise<void>;
   openMailLink?: (url: string) => Promise<void>;
+  sampleDraftFile?: SampleDraftControl;
 }) {
   const [accounts,setAccounts]=useState<MailAccount[]>([]), [account,setAccount]=useState("");
   // Opening a reply can switch the draft account while the same search stays open.
@@ -451,14 +453,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       if (isCurrent()) setAttachmentRefresh(target);
     }
   }
-  async function changeAttachment(isCurrent: () => boolean, attachment?:string) {
-    if (!edit.id || attachmentRefresh) return;
+  async function changeAttachment(isCurrent: () => boolean, changeFile: DraftAttachmentChange) {
+    if (!edit.id || attachmentRefresh || dirty) return;
     const target = {account, id: edit.id, revision: edit.revision};
     let result: {changed: boolean; revision?: number};
     try {
-      result = await invoke({
-        kind: attachment ? "removeAttachment" : "pickAttachment", ...target, ...(attachment ? {attachment} : {}),
-      });
+      result = await changeFile(target);
       if (typeof result?.changed !== "boolean") throw Error("mail_storage");
     } catch (reason) {
       if (!isCurrent()) return;
@@ -471,12 +471,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       await readDraftAttachments({...target, revision: result.revision ?? target.revision + 1}, isCurrent);
     }
   }
-  function startAttachment(button: HTMLButtonElement, attachment?: string) {
+  function startAttachment(button: HTMLButtonElement, changeFile: DraftAttachmentChange) {
     void run(isCurrent => {
       if (edit.id && button.ownerDocument.activeElement === button) {
         attachmentFocus.current = { account, draftId: edit.id, button };
       }
-      return changeAttachment(isCurrent, attachment);
+      return changeAttachment(isCurrent, changeFile);
     });
   }
   function reportGmailGrant(access: GmailAccess, authorized = false) {
@@ -680,9 +680,11 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
     </>}
     {!isolated && savedDraftReady && <div>
-      <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
-      {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
+      <MailDraftAttachments draft={edit} disabled={dirty} invoke={invoke}
+        actionRef={addAttachmentButton} onChange={startAttachment} />
     </div>}
+    {isolated && savedDraftReady && SampleDraftFile && <SampleDraftFile account={account} draft={edit}
+      disabled={dirty} actionRef={addAttachmentButton} onChange={startAttachment} />}
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
@@ -713,13 +715,13 @@ function MailLayoutControls({ layout, onChange }: {
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
   batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
-  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl } = {}) {
+  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl; sampleDraftFile?: SampleDraftControl } = {}) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
   let active = false;
   function render() {
-    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated}/>;
+    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated} sampleDraftFile={options.sampleDraftFile}/>;
     const workspace = batch?.workspace();
     const content = workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail;
     const preview = options.isolated === true && options.previewSampleText
