@@ -1,13 +1,10 @@
 import { t } from "@zicode/studio-sdk";
 import type { Draft } from "./index";
-import { draftNumber, draftPositions, draftText } from "./mail-draft-labels";
+import { draftNumber, draftPositions, draftText, shortDraftField } from "./mail-draft-labels";
 
 // Native confirmations are plain text. Keep both ends of long labels on one line.
 function field(text: string, empty: string) {
-  const value = draftText(text);
-  if (!value) return empty;
-  const chars = Array.from(value);
-  return chars.length <= 96 ? value : chars.slice(0, 48).join("") + "…" + chars.slice(-47).join("");
+  return shortDraftField(draftText(text)) || empty;
 }
 
 export function draftDeletePrompt(drafts: Draft[], edit: Draft) {
