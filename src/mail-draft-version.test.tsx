@@ -230,3 +230,37 @@ it("compares the submitted body exactly even if the editor displays normalized l
   expect(canLeave()).toBe(true);
   expect(host.write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: original.body }));
 });
+
+
+it("keeps the same draft when both creation and the next update lose their responses", async () => {
+  setLocale("en");
+  const host = source([]);
+  const first = { id: "new", revision: 1, recipient: saved.recipient, subject: saved.subject, body: saved.body };
+  const second = { ...first, revision: 2, body: "Second" };
+  host.read.mockResolvedValueOnce([first]).mockResolvedValueOnce([first]).mockResolvedValueOnce([second]);
+  host.write.mockResolvedValueOnce(null).mockRejectedValueOnce(Error("mail_storage"));
+  render(<Mail invoke={host.invoke} />);
+  await screen.findByLabelText(body);
+  input("Recipient", first.recipient);
+  input("Mail subject", first.subject);
+  input(body, first.body);
+  await click(save);
+  input(body, second.body);
+  await click("Use matching draft and keep edits");
+  expect(host.write).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText(body)).toHaveProperty("value", "Second");
+  expect(canLeave()).toBe(false);
+  await click(save);
+  expect(screen.queryByRole("button", { name: "Save a separate draft" })).toBeNull();
+  input(body, "Third");
+  await click(check);
+  expect(screen.getByLabelText(body)).toHaveProperty("value", "Third");
+  expect(canLeave()).toBe(false);
+  expect(host.write).toHaveBeenCalledTimes(2);
+  await click(save);
+  expect(host.write.mock.calls.map(([r]) => [r.id, r.revision, r.body])).toEqual([
+    [undefined, 0, first.body], [first.id, 1, "Second"], [first.id, 2, "Third"],
+  ]);
+  expect(host.read).toHaveBeenCalledTimes(4);
+  expect(canLeave()).toBe(true);
+});

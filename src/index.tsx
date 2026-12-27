@@ -670,7 +670,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
-    {check ? <DraftSaveCheck status={check.kind} busy={busy || mailBusy} onCheck={checkSaved} onSeparate={saveSeparately} /> : <>
+    {check ? <DraftSaveCheck status={check} busy={busy || mailBusy} onCheck={checkSaved} onSeparate={saveSeparately} /> : <>
       <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
       <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCheckVersion={checkVersion} onCopy={() => saveDraft(true)} />
     </>}

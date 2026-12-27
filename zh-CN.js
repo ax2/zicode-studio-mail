@@ -440,6 +440,8 @@ export default {
   "The matching draft changed or disappeared. Your edits are still here.": "匹配的草稿已更改或移除，已保留你的编辑。",
   "Saving separately may create a duplicate without attachments or reply links.": "单独保存可能产生重复草稿，新稿不含附件，也不关联原邮件。",
   "Open matching draft": "打开匹配的草稿",
+  "A draft matches your last save. You can continue in that draft and save your later edits when ready.": "找到与上次保存内容相同的草稿。可以沿用它，之后的修改仍需手动保存。",
+  "Use matching draft and keep edits": "沿用匹配稿并保留修改",
   "Check saved drafts": "核对已存草稿",
   "Save a separate draft": "单独保存一份",
   "Saved as a new draft.": "已另存为新草稿。",
