@@ -79,7 +79,7 @@ it("does not select a same-named replacement after the original is removed", asy
   expect(select().value).toBe("");
   expect(screen.getByRole("alert").textContent).toContain("no longer exists");
   expect(screen.queryByRole("button", { name: "Delete view" })).toBeNull();
-  expect(screen.queryByRole("region", { name: "Saved filters" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Saved mail filters" })).toBeNull();
 });
 
 it.each(["unmount", "switch"])("does not send a late write after %s while checking the old host", async action => {
