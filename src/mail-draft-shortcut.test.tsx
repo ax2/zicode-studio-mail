@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { Mail, type Invoke } from "./index";
 
@@ -47,7 +47,9 @@ it.each([
 ] as const)("saves only %s edits locally and leaves the selection in place", async (label, value, key, shortcut) => {
   const { invoke, save } = host();
   const outer = vi.fn();
-  render(<div onKeyDown={outer}><Mail invoke={invoke} /></div>);
+  render(<Mail invoke={invoke} />);
+  document.addEventListener("keydown", outer);
+  onTestFinished(() => document.removeEventListener("keydown", outer));
   const field = await edit(label, value);
   expect(unload()).toBe(false);
   expect(fireEvent.keyDown(field, { ...shortcut, repeat: true })).toBe(false);

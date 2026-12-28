@@ -24,14 +24,16 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, e
   edit: Draft;
   onSave: () => void;
 }) {
-  const composing = useRef(false);
+  const composing = useRef<string | null>(null);
   const pending = useRef<PendingSave | null>(null);
   const [status, setStatus] = useState<"saving" | "saved">();
-  useLayoutEffect(() => { composing.current = false; }, [account, active]);
+  useLayoutEffect(() => {
+    if (!active || composing.current !== account) composing.current = null;
+  }, [account, active]);
 
   function onKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
     if (!active || event.defaultPrevented || event.ctrlKey === event.metaKey || event.altKey || event.shiftKey ||
-      event.key.toLowerCase() !== "s" || isImeComposing(event.nativeEvent, composing.current)) return;
+      event.key.toLowerCase() !== "s" || isImeComposing(event.nativeEvent, composing.current === account)) return;
     // Only the three composer labels are direct children. Search, signatures
     // and any controls within the delivery review have their own shortcuts.
     const field = (event.target as HTMLElement).closest<Editor>("input, textarea");
@@ -84,9 +86,9 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, e
     handlers: {
       "aria-keyshortcuts": conflict ? undefined : "Control+S Meta+S",
       onKeyDown,
-      onCompositionStart() { composing.current = true; },
-      onCompositionEnd() { composing.current = false; },
-      onBlur() { composing.current = false; },
+      onCompositionStart() { if (active) composing.current = account; },
+      onCompositionEnd() { composing.current = null; },
+      onBlur() { composing.current = null; },
     },
     autoFocusRecovery: active && status !== "saving",
     feedback: <div className="mail-draft-save-hint" aria-live="polite" role={status === "saved" ? "status" : undefined}>
