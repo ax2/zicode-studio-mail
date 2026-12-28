@@ -22,7 +22,9 @@ export async function reviewDrafts(server, call, directory, deliver) {
     const { withSamples, provider } = await server.ssrLoadModule("/dev/fixtures.ts");
     const { setLocale } = await server.ssrLoadModule("/sdk/dev.ts");
     setLocale("en");
+    let writes = 0;
     const local = async request => {
+      if (request.kind === "save") writes++;
       const result = await call(request);
       if (result.error) throw Error(result.error);
       return result.data;
@@ -136,6 +138,38 @@ export async function reviewDrafts(server, call, directory, deliver) {
     assert.equal(copy.body, "我的本地修改");
     assert.deepEqual(copy.attachments, []);
     console.log("Verified conflict recovery in SQLite without copying attachments or overwriting the original");
+
+    await click("New");
+    const editor = screen.getByLabelText("Message body");
+    await waitFor(() => assert.equal(editor.value, ""));
+    input("Recipient", "editor@example.test");
+    input("Mail subject", "Keyboard draft");
+    const before = writes;
+    const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    for (const [revision, body, key] of [
+      [1, "First version", { key: "s", ctrlKey: true }],
+      [2, "保存在本机的第二版", { key: "s", metaKey: true }],
+    ]) {
+      input("Message body", body);
+      await waitFor(() => assert.equal(canLeave(), false));
+      editor.focus();
+      assert.equal(fireEvent.keyDown(editor, key), false);
+      fireEvent.keyDown(editor, { ...key, repeat: true });
+      fireEvent.keyDown(editor, key);
+      await waitFor(() => {
+        assert.equal(canLeave(), true);
+        assert(!editor.matches(":disabled"));
+        assert(screen.getByText("Draft saved locally."));
+      });
+      assert.equal(document.activeElement, editor);
+      fireEvent.keyDown(editor, key);
+      assert.equal(writes, before + revision);
+      const matches = (await savedDrafts()).filter(row => row.subject === "Keyboard draft");
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].revision, revision);
+      assert.equal(matches[0].body, body);
+      assert.equal(submissions.length, 2);
+    }
   } finally {
     app?.destroy();
     // React may finish scheduler work on the following turn after unmount.

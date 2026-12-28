@@ -109,6 +109,16 @@ try {
     console.log("Verified offline stars across accounts, folders and restarts, including pending removal");
     await reviewDrafts(server, call, directory);
   });
+  await session(async call => {
+    const drafts = async account => (await call({ kind: "drafts", account })).data.filter(row => row.subject === "Keyboard draft");
+    const rows = await drafts("demo-g");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].recipient, "editor@example.test");
+    assert.equal(rows[0].revision, 2);
+    assert.equal(rows[0].body, "保存在本机的第二版");
+    assert.deepEqual(await drafts("demo-a"), []);
+    console.log("Verified Ctrl+S and Meta+S, repeated keys, unsaved warning, account isolation and SQLite restart");
+  });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
   await reviewSampleDrafts(session);
   await reviewSampleRead(session);
