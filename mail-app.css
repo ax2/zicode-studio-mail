@@ -5,6 +5,12 @@
 .mail-local button{margin:var(--space-1);max-width:100%;overflow-wrap:anywhere}
 .mail-local form{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:end}
 .mail-local form label{flex:1 1 12rem}
+.mail-local .mail-draft-save-hint {
+  margin-block: var(--space-2) var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+.mail-local .mail-draft-save-hint[role="status"] { color: var(--accent-text); }
 .mail-signature-editor { padding-block: var(--space-2); }
 .mail-signature-editor summary { cursor: pointer; }
 .mail-signature-editor summary span, .mail-signature-editor p { color: var(--text-secondary); }

@@ -19,6 +19,7 @@ import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } f
 import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
 import {MailDelivery} from "./MailDelivery";
+import { DraftRecoveryAutoFocus, useDraftSaveShortcut } from "./use-draft-save-shortcut";
 import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
@@ -592,6 +593,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const showInbox = !inWorkspace || pane === "inbox";
   const folderRefreshInterval = inWorkspace && workspaceActive && view === "mail" && showInbox ? folderRefresh.scheduledInterval : undefined;
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
+  const shortcut = useDraftSaveShortcut({
+    account, active: workspaceActive && view === "mail" && (!inWorkspace || pane === "drafts"),
+    busy: draftBlocked || mailBusy, dirty, conflict, edit, onSave: saveDraft,
+  });
   return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke, choose: (id, enabled) => {
     const target = accounts.find(row => row.id === id);
     return target ? manageAccount(target, { kind: "setRemoteImages", enabled }) : Promise.resolve(false);
@@ -687,12 +692,13 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     </div>
     </SearchReadSync>
     </MailStars>
+    <DraftRecoveryAutoFocus.Provider value={shortcut.autoFocusRecovery}>
     <div className="mail-workspace-drafts" hidden={inWorkspace && pane !== "drafts"}>
     {account&&draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
       <p role="alert">{t("Could not load this account’s saved drafts.")}</p>
       <button className="ui-button" type="button" onClick={()=>void run(isCurrent=>load(account,isCurrent))}>{t("Reload drafts")}</button>
     </fieldset>}
-    {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy}><legend>{t("Mail drafts")}</legend>
+    {account&&!draftsUnavailable&&<fieldset disabled={busy||mailBusy} {...shortcut.handlers}><legend>{t("Mail drafts")}</legend>
     {owner && <MailSignatureEditor key={account} owner={owner} state={signatures} />}
     {edit.gmailReply&&<p>{t("Changing the recipient or subject sends this as a new message.")}</p>}
     <MailDraftList key={drafts.length ? "drafts-" + account : "no-drafts"} drafts={drafts} selected={edit.id} disabled={recoveringAttachments} onSelect={selectDraft}>
@@ -705,6 +711,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {attachmentRefresh&&<p role="alert">{t(attachmentRefresh.receiptError
       ? "Could not confirm the attachment change. Reload the draft attachments to continue."
       : "Attachment change saved. Reload the draft attachments to continue.")}</p>}
+    {shortcut.feedback}
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
@@ -719,6 +726,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
     {savedDraftReady&&!conflict&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
     </div>
+    </DraftRecoveryAutoFocus.Provider>
     </div>
     {error&&<p role="alert">{error}</p>}</section></MailLinkContext.Provider></MailImageContext.Provider></MailPaneSizing>;
 }
