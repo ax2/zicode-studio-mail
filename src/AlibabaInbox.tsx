@@ -128,6 +128,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   const archive = specialFolder(folders, "archive");
   const trash = specialFolder(folders, "trash");
   const moveSupport = folders.find(item => typeof item.moveSupported === "boolean")?.moveSupported;
+  const trashChoices = moveSupport && !trash ? folders.filter(item =>
+    item.id !== folder && item.id !== "INBOX" && (!item.specialUse || item.specialUse === "trash")) : undefined;
   const manageOptions = {
     scope: managementSelection.scope,
     confirmingTrash: managementSelection.confirmingTrash,
@@ -138,6 +140,11 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
     disabled: !canReadFromServer,
     archive: moveSupport === true && Boolean(archive && archive !== folder),
     trash: moveSupport === true && Boolean(trash && trash !== folder),
+    trashChoices,
+    trashReason: !canReadFromServer ? t("Mail connection")
+      : moveSupport === undefined ? t("Refresh folder list")
+      : !moveSupport ? mailError("mail_move_unsupported")
+      : !trash && !trashChoices?.length ? mailError("mail_trash_unavailable") : undefined,
     targets: moveSupport === true
       ? (folders.some(item => item.id === "INBOX") ? folders : [{ id: "INBOX", name: t("Inbox") }, ...folders])
         .filter(item => item.id !== folder && item.specialUse !== "trash")
@@ -455,7 +462,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   function manage(action: MailManagementAction, uids: number[]) {
     if (!page || !canReadFromServer || lock.current) return;
     autoRead.cancel();
-    const target = { folder, uidValidity: page.uidValidity, uids };
+    const target = { folder, uidValidity: page.uidValidity };
     const destination = action.kind === "move" ? action.target : archive;
     if (action.kind !== "read" && (moveSupport !== true || (action.kind === "trash" ? !trash : !destination))) return;
     async function readManagedPage(kind: "sync" | "cachedPage") {
@@ -469,9 +476,9 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
     const scopeCurrent = () => activeFolder.current === folder;
     void run(active => reconcileMailMutation(
       uids,
-      () => action.kind === "read" ? req<MailManagementReceipt | null>("setRead", { ...target, read: action.read })
-        : action.kind === "trash" ? req<MailManagementReceipt | null>("trashMessages", target)
-        : req<MailManagementReceipt | null>("moveMessages", { ...target, targetFolder: destination }),
+      batch => action.kind === "read" ? req<MailManagementReceipt | null>("setRead", { ...target, uids: batch, read: action.read })
+        : action.kind === "trash" ? req<MailManagementReceipt | null>("trashMessages", { ...target, uids: batch })
+        : req<MailManagementReceipt | null>("moveMessages", { ...target, uids: batch, targetFolder: destination }),
       () => readManagedPage("sync"),
       () => readManagedPage("cachedPage"),
       active,
@@ -550,7 +557,7 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
         messages={openReader => <>
           {catchUpInterrupted && <p role="alert">{t("Newer messages were refreshed. Some older messages could not be synced. Refresh from server to try again.")}</p>}
           {page?<>
-            {list.controls}
+            {list.controls(managementSelection.selectAll)}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
             {list.visible.length > 0 && <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={JSON.stringify([folder,page.uidValidity,m.uid])}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.uid)} />

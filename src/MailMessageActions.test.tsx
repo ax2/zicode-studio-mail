@@ -8,6 +8,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function List({ scope, act }: { scope: string; act: (action: MailManagementAction, ids: number[]) => void }) {
   const selection = useMailMessageSelection(scope, [7, 9]);
   return <>
+    {selection.selectAll}
     <MailMessageCheckbox subject="First" {...selection.checkbox(7)} />
     <MailMessageCheckbox subject="Second" {...selection.checkbox(9)} />
     <MailMessageActions batch ids={selection.ids} scope={selection.scope} confirmingTrash={selection.confirmingTrash}
@@ -16,6 +17,34 @@ function List({ scope, act }: { scope: string; act: (action: MailManagementActio
       onAction={act} archive trash targets={[]} />
   </>;
 }
+
+it("selects the loaded scope and keeps compact icon actions labelled", () => {
+  setLocale("en");
+  const act = vi.fn();
+  const { rerender } = render(<List scope="Inbox" act={act} />);
+  const all = screen.getByRole("checkbox", { name: "Select all" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select message: First" }));
+  expect(all).toHaveProperty("indeterminate", true);
+  fireEvent.click(all);
+  expect(all).toHaveProperty("checked", true);
+  const bar = within(screen.getByRole("region", { name: "Selected messages: 2" }));
+  const archive = bar.getByRole("button", { name: "Archive messages" });
+  const trash = bar.getByRole("button", { name: "Move to Trash" });
+  expect(archive.nextElementSibling).toBe(trash);
+  for (const button of [archive, trash]) {
+    expect(button.textContent).toBe("");
+    expect(button.title).toBe(button.getAttribute("aria-label"));
+    expect(button.querySelector("svg")).toBeTruthy();
+  }
+  expect(bar.getByRole("option", { name: "Move to" })).toBeTruthy();
+  fireEvent.click(archive);
+  expect(act).toHaveBeenCalledExactlyOnceWith({ kind: "archive" }, [7, 9]);
+  fireEvent.click(all);
+  expect(screen.queryByRole("region", { name: /Selected messages/ })).toBeNull();
+  fireEvent.click(all);
+  rerender(<List scope="Unread" act={act} />);
+  expect(all).toHaveProperty("checked", false);
+});
 
 it("batches checked messages, confirms the exact trash count, and clears equal IDs on scope change", async () => {
   setLocale("en");

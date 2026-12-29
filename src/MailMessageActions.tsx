@@ -1,5 +1,5 @@
 import { MailManagementFailure, requireMailConfirmation, type MailId, type MailManagementReceipt } from "./mail-management-receipt";
-import { MailDraftActionButton } from "./MailActionIcon";
+import { MailActionIcon, MailDraftActionButton } from "./MailActionIcon";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { MessageRef } from "./MailAttachments";
@@ -7,7 +7,7 @@ import { useSampleRead } from "./SearchReadAction";
 
 export type { MailManagementReceipt } from "./mail-management-receipt";
 
-const MAX_SELECTION = 50;
+const BATCH_SIZE = 50;
 type Destination = { id: string; name: string };
 export type MailManagementAction =
   | { kind: "read"; read: boolean }
@@ -31,7 +31,9 @@ export function mailManagementError(error: unknown, describe: (reason: unknown) 
 export function useMailMessageSelection<T extends MailId>(scope: string, visible: T[]) {
   const confirmingTrash = useRef(false);
   const [state, setState] = useState<{ scope: string; ids: T[] }>({ scope, ids: [] });
-  const ids = scope === state.scope ? state.ids.filter(id => visible.includes(id)) : [];
+  const available = new Set(visible);
+  const ids = scope === state.scope ? state.ids.filter(id => available.has(id)) : [];
+  const selected = new Set(ids);
   // A message filtered out by a refresh must not rejoin a later batch without a new selection.
   if (scope !== state.scope || ids.length !== state.ids.length) setState({ scope, ids });
   return {
@@ -41,9 +43,16 @@ export function useMailMessageSelection<T extends MailId>(scope: string, visible
     clear: (completed?: T[]) => setState(current => current.scope !== scope ? current : {
       scope, ids: completed ? current.ids.filter(id => !completed.includes(id)) : [],
     }),
+    selectAll: available.size > 0 && <label>
+      <input type="checkbox" checked={ids.length === available.size}
+        ref={node => { if (node) node.indeterminate = ids.length > 0 && ids.length < available.size; }}
+        title={t("Select all loaded messages matching the filters")}
+        onChange={event => setState({ scope, ids: event.target.checked ? [...available] : [] })} />
+      {t("Select all")}
+    </label>,
     checkbox: (id: T) => ({
-      checked: ids.includes(id),
-      disabled: !ids.includes(id) && ids.length >= MAX_SELECTION,
+      checked: selected.has(id),
+      disabled: false,
       onToggle: (checked: boolean) => setState({ scope, ids: checked ? [...ids, id] : ids.filter(value => value !== id) }),
     }),
   };
@@ -71,10 +80,12 @@ export type MailActionOptions = {
   disabled?: boolean;
   archive: boolean;
   trash: boolean;
+  trashChoices?: Destination[];
+  trashReason?: string;
   targets: Destination[];
 };
 
-export function MailMessageActions<T extends MailId>({ ids, batch, onAction, scope, confirmingTrash, disabled, archive, trash, targets, sample, unread }: MailActionOptions & {
+export function MailMessageActions<T extends MailId>({ ids, batch, onAction, scope, confirmingTrash, disabled, archive, trash, trashChoices, trashReason, targets, sample, unread }: MailActionOptions & {
   ids: T[];
   unread?: boolean;
   sample?: { message: (id: T) => MessageRef; clear: (ids: T[]) => void };
@@ -82,14 +93,17 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
   onAction: (action: MailManagementAction, ids: T[]) => void;
 }) {
   const { Control, target } = useSampleRead();
+  const [choosing, setChoosing] = useState("");
   if (!ids.length) return null;
-  const blocked = disabled || ids.length > MAX_SELECTION;
+  const trashKey = JSON.stringify([scope, ids, trash, trashChoices?.map(item => [item.id, item.name])]);
+  const manual = Boolean(trashChoices?.length);
+  const blocked = disabled;
   const label = batch ? t("Selected messages: {count}").replace("{count}", String(ids.length)) : t("Manage this message");
   if (Control && sample) {
     const messages = ids.map(sample.message);
     return <section className="ui-toolbar mail-message-actions" aria-label={label}>
       {batch && <span>{label}</span>}
-      <Control key={JSON.stringify([scope, ids])} messages={messages} unread={unread} blocked={ids.length > MAX_SELECTION}
+      <Control key={JSON.stringify([scope, ids])} messages={messages} unread={unread} blocked={ids.length > BATCH_SIZE}
         onSaved={unread => {
           for (const message of messages) target?.current?.(message, unread);
           sample.clear(ids);
@@ -97,12 +111,15 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
         }} />
     </section>;
   }
-  async function confirmTrash(trigger: HTMLButtonElement) {
+  async function confirmTrash(trigger: HTMLButtonElement | HTMLSelectElement, destination?: Destination) {
     if (confirmingTrash.current) return;
     confirmingTrash.current = true;
     let accepted: boolean;
     try {
-      accepted = await window.confirm(t("Move {count} message(s) to Trash?").replace("{count}", String(ids.length)));
+      const prompt = destination
+        ? t("Move {count} message(s) to “{folder}” as Trash?") : t("Move {count} message(s) to Trash?");
+      accepted = await window.confirm(prompt.replace("{count}", String(ids.length))
+        .replace("{folder}", () => destination?.name ?? ""));
     } catch {
       return;
     } finally {
@@ -111,31 +128,50 @@ export function MailMessageActions<T extends MailId>({ ids, batch, onAction, sco
     // The button is replaced when its mailbox or message selection changes.
     if (accepted === true && trigger.isConnected && !trigger.matches(":disabled") &&
       !trigger.closest("[hidden], .plugin-surface-hidden")) {
-      onAction({ kind: "trash" }, ids);
+      setChoosing("");
+      onAction(destination ? { kind: "move", target: destination.id } : { kind: "trash" }, ids);
     }
   }
 
-  const button = (caption: string, action: MailManagementAction, available = true) =>
-    <button className="ui-button ui-button--sm" type="button" disabled={blocked || !available}
-      key={action.kind === "trash" ? JSON.stringify([scope, ids]) : undefined}
-      onClick={event => {
-        if (action.kind === "trash") return void confirmTrash(event.currentTarget);
-        onAction(action, ids);
-      }}>{caption}</button>;
+  const button = (caption: string, action: MailManagementAction) =>
+    <button className="ui-button ui-button--sm" type="button" disabled={blocked}
+      onClick={() => onAction(action, ids)}>{caption}</button>;
+  const remove = t("Move to Trash");
+  const archiveLabel = t("Archive messages");
   return <section className="ui-toolbar mail-message-actions" aria-label={label}>
     {batch && <span>{label}</span>}
     {button(t("Mark as read"), { kind: "read", read: true })}
     {button(t("Mark as unread"), { kind: "read", read: false })}
-    {button(t("Archive messages"), { kind: "archive" }, archive)}
+    <span className="mail-management-icons">
+      <button className="ui-icon-button" type="button" disabled={blocked || !archive}
+        title={archiveLabel} aria-label={archiveLabel} onClick={() => onAction({ kind: "archive" }, ids)}>
+        <MailActionIcon kind="archive" />
+      </button>
+      <button className="ui-icon-button" type="button" key={trashKey} disabled={blocked || (!trash && !manual)}
+        title={trashReason || remove} aria-label={remove} aria-description={trashReason}
+        aria-expanded={manual ? choosing === trashKey : undefined}
+        onClick={event => manual ? setChoosing(choosing === trashKey ? "" : trashKey) : void confirmTrash(event.currentTarget)}>
+        <MailActionIcon kind="trash" />
+      </button>
+    </span>
     <select aria-label={t("Move to folder")} className="ui-select ui-select--sm" value="" disabled={blocked || !targets.length}
       onChange={event => {
         const target = event.target.value;
         if (targets.some(folder => folder.id === target)) onAction({ kind: "move", target }, ids);
       }}>
-      <option value="" disabled>{t("Move to folder")}</option>
+      <option value="" disabled>{t("Move to")}</option>
       {targets.map(folder => <option key={folder.id} value={folder.id} translate="no">{folder.name}</option>)}
     </select>
-    {button(t("Move to Trash"), { kind: "trash" }, trash)}
+    {manual && choosing === trashKey && <label>{t("Choose a Trash folder for this move")}
+      <select key={trashKey} className="ui-select ui-select--sm" value="" disabled={blocked}
+        onChange={event => {
+          const choice = trashChoices?.find(row => row.id === event.target.value);
+          if (choice) void confirmTrash(event.currentTarget, choice);
+        }}>
+        <option value="" disabled>{t("Select a folder")}</option>
+        {trashChoices?.map(item => <option key={item.id} value={item.id} translate="no">{item.name}</option>)}
+      </select>
+    </label>}
   </section>;
 }
 
@@ -157,9 +193,9 @@ export function MailDraftActions({ children, disabled, forward }: { children?: R
 
 // A failed batch may have changed only some UIDs. Read back without issuing
 // another mutation, and keep its error visible after applying the result.
-export async function reconcileMailMutation<T>(
-  ids: readonly MailId[],
-  write: () => Promise<MailManagementReceipt | null>,
+export async function reconcileMailMutation<T, Id extends MailId>(
+  ids: readonly Id[],
+  write: (batch: Id[]) => Promise<MailManagementReceipt | null>,
   readServer: () => Promise<T>,
   readCache: () => Promise<T>,
   isCurrent: () => boolean,
@@ -168,7 +204,23 @@ export async function reconcileMailMutation<T>(
 ) {
   const requested = ids.slice();
   try {
-    requireMailConfirmation(requested, await write());
+    if (!requested.length || new Set(requested).size !== requested.length) throw new MailManagementFailure();
+    for (let offset = 0; offset < requested.length; offset += BATCH_SIZE) {
+      if (!isCurrent()) return;
+      const batch = requested.slice(offset, offset + BATCH_SIZE);
+      try {
+        requireMailConfirmation(batch, await write(batch));
+      } catch (error) {
+        if (requested.length <= BATCH_SIZE) throw error;
+        const partial = error instanceof MailManagementFailure ? error.receipt : undefined;
+        throw new MailManagementFailure({
+          completed: [...requested.slice(0, offset), ...(partial?.completed ?? [])],
+          incomplete: [...(partial?.incomplete ?? []), ...requested.slice(offset + BATCH_SIZE)],
+          unknown: partial?.unknown ?? batch,
+          error: partial?.error ?? (error instanceof MailManagementFailure ? undefined : String(error).replace(/^Error:\s*/, "")),
+        });
+      }
+    }
   } catch (error) {
     if (isCurrent()) {
       const server = await readServer().then(value => ({ value }), () => null);

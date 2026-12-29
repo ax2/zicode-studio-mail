@@ -39,6 +39,22 @@ it("reports counts only when the partial receipt accounts for every requested ID
   }
 });
 
+it("checks each batch, stops on failure and counts untouched messages separately", async () => {
+  const ids = Array.from({ length: 104 }, (_, i) => i + 1);
+  const write = vi.fn(async (batch: number[]) => batch[0] === 1
+    ? { completed: batch, incomplete: [], unknown: [] }
+    : { completed: batch.slice(1), incomplete: [], unknown: [51] });
+  const server = vi.fn(async () => "fresh");
+  const apply = vi.fn();
+  const failure = await reconcileMailMutation(ids, write, server, server, () => true, apply)
+    .then(() => null, error => error);
+  expect(failure.receipt.completed).toHaveLength(99);
+  expect(failure.receipt.unknown).toEqual([51]);
+  expect(failure.receipt.incomplete).toEqual([101, 102, 103, 104]);
+  expect(write.mock.calls.map(([batch]) => batch.length)).toEqual([50, 50]);
+  expect(apply).toHaveBeenCalledExactlyOnceWith("fresh", true);
+});
+
 it("reads back once without applying a fabricated success or issuing a second mutation", async () => {
   const write = vi.fn().mockResolvedValue(null);
   const server = vi.fn().mockRejectedValue(Error("offline"));
