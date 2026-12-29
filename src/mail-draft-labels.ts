@@ -2,7 +2,8 @@ import { t } from "@zicode/studio-sdk";
 import type { Draft } from "./index";
 
 export function draftText(value: string) {
-  return value.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, " ").trim();
+  // Ignore invisible separators in labels only. Keep joiners used in scripts and emoji.
+  return value.replace(/[\u200b\u2060\ufeff]/gu, "").replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, " ").trim();
 }
 
 export function draftLabel(draft: Draft, untitled: string) {

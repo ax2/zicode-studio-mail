@@ -74,6 +74,34 @@ it("uses the displayed pair for grouping, including collapsed whitespace and a r
   expect(button("Notes · Draft 2 of 2")).toBeTruthy();
 });
 
+it.each([
+  ["subject", "\u200b"],
+  ["recipient", "\u2060"],
+  ["subject", "\ufeff"],
+] as const)("distinguishes visually identical drafts with an invisible separator in the %s (%j)", (field, mark) => {
+  const original = second[field];
+  const value = original.slice(0, 2) + mark + original.slice(2);
+  const other = { ...second, [field]: value };
+  const drafts = [other, first];
+  render(list(drafts));
+  expect(button(one)).toBeTruthy();
+  expect(button(two).getAttribute("aria-pressed")).toBe("true");
+  const prompt = draftDeletePrompt(drafts, other);
+  expect(prompt).toContain("Draft 2 of 2");
+  expect(prompt).toContain(original);
+  expect(other[field]).toBe(value);
+});
+
+it("keeps meaningful joiners in visible titles and deletion prompts", () => {
+  const joined = { ...first, subject: "👩\u200d💻" };
+  const separate = { ...second, subject: "👩💻" };
+  const drafts = [joined, separate];
+  render(list(drafts));
+  expect(button(joined.subject)).toBeTruthy();
+  expect(button(separate.subject)).toBeTruthy();
+  expect(draftDeletePrompt(drafts, joined)).toContain(joined.subject);
+});
+
 it("confirms the same saved row after filtering and unsaved edits, then deletes only that revision", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const invoke = vi.fn(async request => {
