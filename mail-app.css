@@ -233,6 +233,8 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-message-checkbox:focus-visible { outline: 2px solid var(--accent); }
 .mail-message-actions { flex-wrap: wrap; margin-block: var(--space-2); }
 .mail-local .mail-message-actions button { margin: 0; }
+.mail-draft-delete.ui-toolbar { flex-wrap: wrap; }
+.mail-draft-delete > span { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .mail-draft-warning {
   scroll-margin-block: var(--space-2);
   border-inline-start: var(--space-1) solid var(--warning);
