@@ -178,7 +178,15 @@
 .mail-draft-tools { flex-wrap: wrap; margin-block: var(--space-2); }
 .mail-draft-query { flex: 1 1 var(--sidebar-width); min-inline-size: 0; }
 .mail-draft-tools .ui-button { flex: none; margin: 0; }
+.mail-draft-query input { min-inline-size: 0; }
 .mail-draft-query input::-webkit-search-cancel-button { display: none; }
+.mail-draft-tools .mail-draft-file-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+}
+.mail-draft-file-filter input { width: auto; margin: 0; }
 .mail-draft-status,
 .mail-draft-status [role="status"] {
   display: flex;
@@ -225,4 +233,12 @@
 }
 .mail-draft-number { flex: none; font-variant-numeric: tabular-nums; }
 .mail-draft-number,
-.mail-draft-title + bdi { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.mail-draft-detail { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.mail-draft-detail,
+.mail-draft-file-count {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+.mail-draft-file-count { flex: none; }
