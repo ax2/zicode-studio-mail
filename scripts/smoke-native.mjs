@@ -39,7 +39,7 @@ const views = (account, action = { kind: "list" }) => ({ kind: "searchViews", ac
 const filters = { sender: "Lin", folder: "Archive", start: "2026-12-21", end: "2026-12-21" };
 const saveView = { kind: "save", name: "归档", filters };
 try {
-  let saved, cancellation, viewId;
+  let saved, cancellation, viewId, deletedId;
   await session(async call => {
     assert.equal(await call(draft, "https://example.invalid"), 403);
     assert.equal((await call({ kind: "accounts" })).data.length, 2);
@@ -108,11 +108,18 @@ try {
     assert.deepEqual(pending.find(row => row.folder === "Archive"),
       { id: "1", folder: "Archive", epoch: 1, starred: false, revision: cancellation.revision });
     console.log("Verified offline stars across accounts, folders and restarts, including pending removal");
-    await reviewDrafts(server, call, directory);
+    deletedId = await reviewDrafts(server, call, directory);
   });
   await session(async call => {
     const drafts = async account => (await call({ kind: "drafts", account })).data;
     const gmail = await drafts("demo-g");
+    assert.ok(deletedId && !gmail.some(row => row.id === deletedId));
+    const copies = gmail.filter(row => row.subject === "Edited before deletion");
+    assert.equal(copies.length, 1);
+    assert.equal(copies[0].body, "Later edits after");
+    assert.equal(copies[0].revision, 1);
+    assert.deepEqual(copies[0].attachments, []);
+    console.log("Verified read-only deletion checks and a text-only copy after restart");
     const retained = gmail.filter(row => row.subject === "Window B");
     assert.equal(retained.length, 1);
     assert.deepEqual(retained[0].attachments.map(file => file.name), ["review.txt"]);

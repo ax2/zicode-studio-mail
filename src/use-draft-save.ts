@@ -2,7 +2,7 @@ import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "r
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import { readDrafts } from "./mail-draft-list";
-import { checkDraftUpdate } from "./mail-draft-version";
+import { checkDraftDeletion, checkDraftUpdate } from "./mail-draft-version";
 import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
 import { sameDraftText, useDraftChange } from "./use-draft-change";
 
@@ -113,7 +113,7 @@ export function useDraftSave(scope: Scope) {
       }
       const draft = { ...candidate, id: saved.id, revision: saved.revision };
       setEdit(draft);
-      setDraftState(!asCopy ? "clean" : draftState === "delete-unknown" ? "recovered" : "copied");
+      setDraftState(!asCopy ? "clean" : draftState === "conflict" ? "copied" : "recovered");
       if (!asCopy && !separate) {
         setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
         return;
@@ -135,13 +135,25 @@ export function useDraftSave(scope: Scope) {
     });
   }
 
+  const toCheck = draftState === "delete-unknown" ? edit : draftState === "save-unknown" ? attemptedUpdate : undefined;
   function checkVersion() {
-    if (blocked || draftState !== "save-unknown" || !attemptedUpdate || !edit.id ||
-      edit.id !== attemptedUpdate.id || edit.revision !== attemptedUpdate.revision) return;
+    if (blocked || !toCheck || !edit.id || edit.id !== toCheck.id || edit.revision !== toCheck.revision) return;
     void run(async current => {
       const rows = await readDrafts(invoke, account);
       if (!current()) return;
-      const stored = checkDraftUpdate(drafts, attemptedUpdate, rows);
+      if (draftState === "delete-unknown") {
+        const outcome = checkDraftDeletion(drafts, edit, rows);
+        if (outcome !== "conflict") setDrafts(rows);
+        if (outcome === "delete-missing") {
+          // Keep editable text, never carry a missing draft's identity, reply or files into a copy.
+          const { recipient, subject, body } = edit;
+          setEdit({ revision: 0, recipient, subject, body });
+        }
+        setAttemptedUpdate(undefined);
+        setDraftState(outcome);
+        return;
+      }
+      const stored = checkDraftUpdate(drafts, toCheck, rows);
       setAttemptedUpdate(undefined);
       if (!stored) return setDraftState("conflict");
       // The user may have typed more since the lost receipt. Only advance the baseline.
@@ -158,5 +170,5 @@ export function useDraftSave(scope: Scope) {
   }
 
   return { change, saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true),
-    checkVersion: draftState === "save-unknown" && attemptedUpdate ? checkVersion : undefined };
+    checkVersion: toCheck ? checkVersion : undefined };
 }

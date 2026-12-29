@@ -19,11 +19,18 @@ export async function reviewDrafts(server, call, directory, deliver) {
     let writes = 0;
     let loseReceipt = false;
     const deletions = [];
+    let loseDeletion;
+    let checks;
     const local = async request => {
       if (request.kind === "save") writes++;
-      if (request.kind === "delete") deletions.push(request);
+      checks?.push(request);
+      if (request.kind === "delete") {
+        deletions.push(request);
+        if (loseDeletion === "before") throw Error("mail_storage");
+      }
       const result = await call(request);
       if (result.error) throw Error(result.error);
+      if (request.kind === "delete" && loseDeletion === "after") return undefined;
       if (request.kind === "save" && loseReceipt) {
         loseReceipt = false;
         return null;
@@ -247,6 +254,42 @@ export async function reviewDrafts(server, call, directory, deliver) {
     assert.deepEqual(prompts, [prompts[0], prompts[0]]);
     assert.deepEqual(deletions, [{ kind: "delete", account, id: target.id, revision: target.revision }]);
     assert.deepEqual((await savedDrafts()).find(item => item.id === original.id), original);
+
+    // Run both outcomes of a lost delete receipt against a real attached draft.
+    const sample = await provider(true, local)({ kind: "forwardWithAttachmentsV1", accountId: account,
+      id: "2", parts: [{ id: 0, selection: "writer-review" }] });
+    input("Search local drafts", "");
+    await click("Reload drafts");
+    await click(sample.subject);
+    await waitFor(() => assert.equal(editor.value, sample.body));
+    input("Mail subject", "Edited before deletion");
+    const beforeChecks = writes;
+    window.confirm = message => {
+      assert.match(message, /Delete this local draft/);
+      return true;
+    };
+    for (const stage of ["before", "after"]) {
+      loseDeletion = stage;
+      await click("Delete draft");
+      await screen.findByRole("button", { name: "Check original draft" });
+      input("Message body", "Later edits " + stage);
+      checks = [];
+      await click("Check original draft");
+      await screen.findByText(stage === "before" ? /original draft is still there.*unsaved/i : /original draft was not found/i);
+      assert.deepEqual(checks, [{ kind: "drafts", account }]);
+      checks = undefined;
+      assert.equal(screen.getByLabelText("Mail subject").value, "Edited before deletion");
+      assert.equal(editor.value, "Later edits " + stage);
+      assert.equal(canLeave(), false);
+      assert.equal(writes, beforeChecks);
+      assert.equal(submissions.length, 2);
+      assert.deepEqual((await savedDrafts()).find(row => row.id === sample.id), stage === "before" ? sample : undefined);
+    }
+    assert.deepEqual(deletions.slice(1), Array(2).fill({ kind: "delete", account, id: sample.id, revision: 1 }));
+    await click("Save as a new draft");
+    await screen.findByText("Saved as a new draft.");
+    assert.equal(writes, beforeChecks + 1);
+    return sample.id;
   } finally {
     app?.destroy();
     await restore();
