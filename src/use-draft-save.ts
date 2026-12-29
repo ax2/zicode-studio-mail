@@ -2,6 +2,7 @@ import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "r
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import { readDrafts } from "./mail-draft-list";
+import { checkDraftUpdate } from "./mail-draft-version";
 import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
 import { sameDraftText, useDraftChange } from "./use-draft-change";
 
@@ -24,13 +25,16 @@ type Check =
   | { kind: "found"; id: string }
   | { kind: "ambiguous" | "unavailable" | "changed" };
 type Pending = { attempted: Draft; result: Check };
-type Receipt = { id: string; revision: number };
+type Receipt = { id: string; revision: number; account?: string };
+
+function rejectedBeforeSave(reason: unknown) {
+  return /\bmail_(invalid|account_not_found|conflict)\b/.test(String(reason));
+}
 
 // Text cannot establish who created a draft. Only offer a matching new plain
 // draft, and read its identity and contents again after explicit selection.
 async function findMatch({ invoke, account, drafts, edit }: Scope) {
   const rows = await readDrafts(invoke, account);
-  if (rows.some(row => "account" in row && row.account !== account)) throw Error("mail_storage");
   const known = new Set(drafts.map(row => row.id));
   const matches = rows.filter(row => !known.has(row.id) && sameDraftText(row, edit));
   if (!matches.length) return { kind: "missing" } as const;
@@ -46,12 +50,16 @@ export function useDraftSave(scope: Scope) {
     setEdit, setDrafts, setDraftState, setError, localMailError } = scope;
   const conflict = needsDraftCopy(draftState);
   const change = useDraftChange(scope);
+  const [attemptedUpdate, setAttemptedUpdate] = useState<Draft>();
   const [pending, setPending] = useState<Pending>();
   const check = pending?.result;
   const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
     ? "edited" as const : check?.kind;
   const unsaved = hasDraftChanges(draftState);
-  useLayoutEffect(() => { setPending(undefined); }, [account, edit.id, edit.revision, invoke, unsaved]);
+  useLayoutEffect(() => {
+    setPending(undefined);
+    setAttemptedUpdate(undefined);
+  }, [account, edit.id, edit.revision, invoke, unsaved]);
 
   async function review(current: () => boolean, previous?: Pending) {
     if (!current()) return true;
@@ -89,15 +97,17 @@ export function useDraftSave(scope: Scope) {
       try {
         saved = await invoke<Receipt>({ kind: "save", account, id, revision, recipient, subject, body });
       } catch (reason) {
-        if (!id && !/\bmail_(invalid|account_not_found|conflict)\b/.test(String(reason)) && await review(current)) return;
+        if (!id && !rejectedBeforeSave(reason) && await review(current)) return;
         throw reason;
       }
       if (!current()) return;
       if (typeof saved?.id !== "string" || !saved.id.trim() ||
+        (saved.account !== undefined && saved.account !== account) ||
         !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
         (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id)) ||
         (check?.kind === "found" && check.id === saved.id)) {
         if (!id && await review(current)) return;
+        if (id) setAttemptedUpdate(candidate);
         setError(t("Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying."));
         return;
       }
@@ -118,8 +128,28 @@ export function useDraftSave(scope: Scope) {
       }
     }, reason => {
       if (!asCopy && edit.id && isDraftConflict(reason)) setDraftState("conflict");
-      else setError(localMailError(reason));
+      else {
+        if (!asCopy && edit.id && !rejectedBeforeSave(reason)) setAttemptedUpdate(edit);
+        setError(localMailError(reason));
+      }
     });
+  }
+
+  function checkVersion() {
+    if (blocked || draftState !== "save-unknown" || !attemptedUpdate || !edit.id ||
+      edit.id !== attemptedUpdate.id || edit.revision !== attemptedUpdate.revision) return;
+    void run(async current => {
+      const rows = await readDrafts(invoke, account);
+      if (!current()) return;
+      const stored = checkDraftUpdate(drafts, attemptedUpdate, rows);
+      setAttemptedUpdate(undefined);
+      if (!stored) return setDraftState("conflict");
+      // The user may have typed more since the lost receipt. Only advance the baseline.
+      setDrafts(rows);
+      setEdit({ ...edit, revision: stored.revision });
+      if (sameDraftText(edit, stored)) setDraftState("checked");
+      else setDraftState(stored.revision === edit.revision ? "update-missing" : "checked-dirty");
+    }, () => setError(t("Could not check saved drafts. Your edits are still here.")));
   }
 
   function checkSaved() {
@@ -127,5 +157,6 @@ export function useDraftSave(scope: Scope) {
     void run(async current => { await review(current, pending); });
   }
 
-  return { change, saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
+  return { change, saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true),
+    checkVersion: draftState === "save-unknown" && attemptedUpdate ? checkVersion : undefined };
 }
