@@ -206,6 +206,30 @@ it.each(["profile", "unmount"])("serializes checks and ignores a late result aft
   }
 });
 
+it.each(["present", "missing", "conflict", "retry"])("never takes focus back after leaving during a deletion check (%s)", async outcome => {
+  const { read, view, invoke, remove, write } = await attempt();
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  edit(body, "Keep this text");
+  const field = screen.getByLabelText(body);
+  field.focus();
+  expect(fireEvent.keyDown(field, { key: "s", ctrlKey: true })).toBe(false);
+  field.blur();
+  await click(check);
+  view.rerender(<Mail invoke={invoke} workspaceActive={false} />);
+  view.rerender(<Mail invoke={invoke} />);
+  await act(async () => finish(outcome === "retry" ? null : outcome === "missing" ? []
+    : outcome === "conflict" ? [{ ...original, revision: original.revision + 1 }] : [original]));
+  expect(document.activeElement).toBe(document.body);
+  expect(field).toHaveProperty("value", "Keep this text");
+  expect(canLeave()).toBe(false);
+  expect(action(save).matches(":disabled")).toBe(outcome !== "present");
+  expect(screen.queryByRole("button", { name: check }) !== null).toBe(outcome === "retry");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(remove).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+});
+
 it("does not offer a presence check for a confirmed conflict", async () => {
   const { read } = await attempt("mail_conflict");
   expect(screen.getByRole("alert").textContent).toMatch(/changed or deleted elsewhere/);
