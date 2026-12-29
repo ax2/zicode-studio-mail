@@ -411,6 +411,7 @@ export default {
   "New draft": "新建草稿",
   "Reload drafts": "重新载入草稿",
   "Search local drafts": "搜索本地草稿",
+  "Draft {index} of {total}": "同名草稿 {index}/{total}",
   "Search subject, recipient or body": "搜索主题、收件人或正文",
   "Clear draft search": "清除草稿搜索",
   "Matching drafts · {matches} / {total}": "找到 {matches} 封草稿，共 {total} 封",
