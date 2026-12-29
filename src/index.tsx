@@ -657,7 +657,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
       openDefaultBrowserSettings={openDefaultBrowserSettings} grantLoss={gmailAuthorization?.loss} onGrantLost={gmailGrantLost} onReply={replyFromCache} draftBusy={draftBlocked} {...preferences.inbox}/>}
-    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded isolated={isolated} key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
+    {!preferences.initializing&&alibaba&&<AlibabaInbox embedded isolated={isolated} address={owner?.address} key={`${account}:${connectionRevisions.get(account) ?? 0}`} id={account} folder={directory.current} setFolder={setLabel} invoke={alibaba} discard={discard} onBusy={reportAlibabaBusy}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail" && showInbox}
       readingLayout={readingLayout} onOpenFolder={openInbox} folderRefreshInterval={folderRefreshInterval}
       collapsedBranches={directory.collapsed} onCollapsedChange={setCollapsedBranches} onDirectoryCleared={resetDirectory}
