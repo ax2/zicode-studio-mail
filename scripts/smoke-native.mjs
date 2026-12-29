@@ -111,13 +111,19 @@ try {
     await reviewDrafts(server, call, directory);
   });
   await session(async call => {
-    const drafts = async account => (await call({ kind: "drafts", account })).data.filter(row => row.subject === "Keyboard draft");
-    const rows = await drafts("demo-g");
+    const drafts = async account => (await call({ kind: "drafts", account })).data;
+    const gmail = await drafts("demo-g");
+    const rows = gmail.filter(row => row.subject === "Keyboard draft");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].recipient, "editor@example.test");
     assert.equal(rows[0].revision, 2);
     assert.equal(rows[0].body, "保存在本机的第二版");
     assert.deepEqual(await drafts("demo-a"), []);
+    const recovered = gmail.filter(row => row.subject === "Lost receipt");
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered[0].revision, 2);
+    assert.equal(recovered[0].body, "Later edits");
+    console.log("Verified a lost keyboard save, read-only confirmation and a single updated draft after restart");
     console.log("Verified Ctrl+S and Meta+S, repeated keys, unsaved warning, account isolation and SQLite restart");
   });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");

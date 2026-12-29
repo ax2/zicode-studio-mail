@@ -566,7 +566,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
   const shortcut = useDraftSaveShortcut({
     account, active: workspaceActive && view === "mail" && (!inWorkspace || pane === "drafts"),
-    busy: draftBlocked || mailBusy, dirty, conflict, edit, onSave: saveDraft,
+    busy: draftBlocked || mailBusy, dirty, needsReview: conflict || !!check, edit, onSave: saveDraft,
   });
   return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke, choose: (id, enabled) => {
     const target = accounts.find(row => row.id === id);

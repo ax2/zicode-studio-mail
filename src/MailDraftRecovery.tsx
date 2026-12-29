@@ -54,6 +54,7 @@ export function DraftSaveCheck({ status, busy, onCheck, onSeparate }: {
   onSeparate: () => void;
 }) {
   const warningId = useId();
+  const autoFocus = useContext(DraftRecoveryAutoFocus);
   const primary = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = primary.current;
@@ -62,7 +63,7 @@ export function DraftSaveCheck({ status, busy, onCheck, onSeparate }: {
   return <>
     <p role="alert" id={warningId}>{t(saveWarnings[status])}{" "}
       {t("Saving separately may create a duplicate without attachments or reply links.")}</p>
-    <button type="button" className="ui-button" ref={primary} onClick={onCheck} aria-describedby={warningId}>
+    <button type="button" className="ui-button" ref={autoFocus ? primary : undefined} onClick={onCheck} aria-describedby={warningId}>
       {t(status === "edited" ? "Use matching draft and keep edits"
         : status === "found" ? "Open matching draft" : "Check saved drafts")}
     </button>

@@ -17,10 +17,15 @@ export async function reviewDrafts(server, call, directory, deliver) {
     const { setLocale } = await server.ssrLoadModule("/sdk/dev.ts");
     setLocale("en");
     let writes = 0;
+    let loseReceipt = false;
     const local = async request => {
       if (request.kind === "save") writes++;
       const result = await call(request);
       if (result.error) throw Error(result.error);
+      if (request.kind === "save" && loseReceipt) {
+        loseReceipt = false;
+        return null;
+      }
       return result.data;
     };
     const account = "demo-g";
@@ -164,6 +169,30 @@ export async function reviewDrafts(server, call, directory, deliver) {
       assert.equal(matches[0].body, body);
       assert.equal(submissions.length, 2);
     }
+
+    // Drop only the response, after SQLite has committed a new draft.
+    await click("New");
+    await waitFor(() => assert.equal(editor.value, ""));
+    input("Mail subject", "Lost receipt");
+    input("Message body", "First submission");
+    loseReceipt = true;
+    const start = writes;
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await screen.findByRole("button", { name: "Open matching draft" });
+    assert.equal(document.activeElement, editor);
+    input("Message body", "Later edits");
+    assert.equal(fireEvent.keyDown(editor, { key: "s", metaKey: true }), false);
+    await click("Use matching draft and keep edits");
+    await waitFor(() => assert(!screen.getByRole("button", { name: "Save draft" }).matches(":disabled")));
+    assert.equal(editor.value, "Later edits");
+    assert.equal(canLeave(), false);
+    assert.equal(writes, start + 1);
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await waitFor(() => assert.equal(canLeave(), true));
+    assert.equal(writes, start + 2);
+    assert.equal(submissions.length, 2);
   } finally {
     app?.destroy();
     await restore();

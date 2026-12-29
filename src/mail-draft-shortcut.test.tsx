@@ -12,10 +12,10 @@ const unload = () => window.dispatchEvent(new Event("beforeunload", { cancelable
 const saved = "Draft saved locally.";
 const hint = "Save locally with Ctrl+S or ⌘S";
 
-function host(save = vi.fn().mockResolvedValue({ id: "new", revision: 1 })) {
+function host(save = vi.fn().mockResolvedValue({ id: "new", revision: 1 }), drafts = () => [original]) {
   const invoke = vi.fn(async request => {
     if (request.kind === "accounts") return [{ id: "local", provider: "gmail", address: "author@example.test" }];
-    if (request.kind === "drafts") return [original];
+    if (request.kind === "drafts") return drafts();
     if (request.kind === "save") return save(request);
     throw Error("Unexpected request");
   });
@@ -161,6 +161,32 @@ it.each(["stayed", "left mail", "moved focus"])("never focuses the copy action a
   expect(save).toHaveBeenCalledOnce();
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ id: original.id, revision: 3, body: "Local draft" }));
   expect(screen.queryByText(saved)).toBeNull();
+  expect(unload()).toBe(false);
+});
+
+it.each(["editing", "inactive", "moved focus"])("does not focus a match after a keyboard save (%s)", async mode => {
+  const rows: typeof original[] = [];
+  let finish!: () => void;
+  const { invoke } = host(vi.fn(() => new Promise(resolve => {
+    finish = () => resolve(null);
+  })), () => [...rows]);
+  const view = render(<Mail invoke={invoke} />);
+  const field = await edit();
+  fireEvent.keyDown(field, ctrl);
+  loseFocus(field);
+  rows.push({ id: "candidate", revision: 1, recipient: "", subject: "", body: field.value });
+  if (mode === "inactive") view.rerender(<Mail invoke={invoke} workspaceActive={false} />);
+  if (mode === "moved focus") {
+    const settings = screen.getByRole("button", { name: "Settings" });
+    settings.focus();
+    settings.blur();
+  }
+  await act(async () => finish());
+  expect(screen.getByRole("button", { name: "Open matching draft" })).toBeTruthy();
+  expect(document.activeElement).toBe(mode === "editing" ? field : document.body);
+  if (mode === "editing") {
+    expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([1, 4, "backward"]);
+  }
   expect(unload()).toBe(false);
 });
 

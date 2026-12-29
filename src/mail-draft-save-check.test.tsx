@@ -77,6 +77,35 @@ it.each(["missing receipt", "lost response"])("keeps the edit after a %s until t
   expect(local.mock.calls.map(([r]) => r.kind)).toEqual(["accounts", "drafts", "save", "drafts", "drafts"]);
 });
 
+it("suspends ordinary save shortcuts until the author resolves an uncertain new draft", async () => {
+  const { read, write } = await setup();
+  read.mockRejectedValueOnce(Error("mail_storage")).mockResolvedValue([match]);
+  const field = screen.getByLabelText<HTMLTextAreaElement>("Message body");
+  const group = field.closest("fieldset")!;
+  await click(save);
+  function paused(action: string, reads: number) {
+    expect(button(action)).toBeTruthy();
+    expect(group.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(screen.getByText("Review the draft warning below before saving.")).toBeTruthy();
+    field.focus();
+    for (const key of [{ ctrlKey: true }, { metaKey: true }]) {
+      expect(fireEvent.keyDown(field, { key: "s", ...key })).toBe(false);
+    }
+    expect(write).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(reads);
+  }
+  paused(check, 2);
+  await click(check);
+  paused(open, 3);
+  change("Message body", "Later edits");
+  paused(keep, 3);
+  await click(keep);
+  expect(group.getAttribute("aria-keyshortcuts")).toBe("Control+S Meta+S");
+  expect(field.value).toBe("Later edits");
+  expect(unload()).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it("checks the plain copy of a conflict without linking the original attachments or reply", async () => {
   const { local, read, write } = await setup([original]);
   read.mockResolvedValue([match, { ...original, revision: 5 }]);
