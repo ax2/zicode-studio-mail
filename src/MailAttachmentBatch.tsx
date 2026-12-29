@@ -114,7 +114,8 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
       if (typeof plan?.batchId !== "string" || !plan.batchId.trim()) throw Error("mail_attachment_invalid_plan");
       const obsolete = !source.active || source.batchId !== replace?.plan.batchId;
       if (obsolete || !Array.isArray(plan.rows) || plan.rows.length !== snapshot.length ||
-          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() || typeof row.conflict !== "boolean")) {
+          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() ||
+            /[\\/]/.test(row.fileName) || typeof row.conflict !== "boolean")) {
         await source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         if (!obsolete) throw Error("mail_attachment_invalid_plan");
         return;

@@ -161,6 +161,13 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
   }
   const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
+  function attachmentDirectory(hit: Hit) {
+    // A Gmail hit may omit the label that scoped the search. Directory IDs are local to one account.
+    if (hit.account !== scope) return hit.folder;
+    const id = hit.folder || (hit.provider === "gmail" ? folder : undefined);
+    if (!id || id === "INBOX") return id;
+    return folders.find(item => item.id === id)?.name ?? hit.folder;
+  }
   const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || draftError?.refresh || attachmentRefresh);
   const connectionHint = useId();
   const searchBlocked = busy || loadingBody;
@@ -628,7 +635,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
 
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
-          origin={{ address: reading.hit.address, directory: reading.hit.folder, sender: reading.hit.sender }}
+          origin={{ address: reading.hit.address, directory: attachmentDirectory(reading.hit), sender: reading.hit.sender }}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
           onReauthorize={onReadRejected && (() => { onReadRejected(reading.hit.account, reading.hit.provider); })}
           onStale={() => {

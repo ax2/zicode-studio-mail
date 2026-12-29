@@ -3,6 +3,7 @@ import { setLocale } from "@zicode/studio-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MailAttachmentBatch, MailAttachmentBatchButton } from "./MailAttachmentBatch";
 import { MailAttachments } from "./MailAttachments";
+import { CachedMailSearch } from "./CachedMailSearch";
 import type { Invoke } from "./index";
 
 beforeEach(() => setLocale("en"));
@@ -108,6 +109,88 @@ it("omits unavailable sender metadata without hiding the filename or failing rev
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByRole("checkbox", { description: /No subject.*outline\.txt/ })).toBeTruthy();
   expect(dialog.queryByText(/Mail from/)).toBeNull();
+});
+
+it.each([null, "Label_42"])("keeps the scoped Gmail label after leaving a search with hit folder %s", async folder => {
+  const owner = { id: second.accountId, address: writer.address, provider: "gmail" };
+  const label = { id: "Label_42", name: "Weekly review" };
+  const hit = { ...owner, account: owner.id, id: second.id, epoch: null, subject: "Notes", sender: writer.sender, folder };
+  const local = vi.fn().mockResolvedValue({ items: [hit], more: false });
+  const gmail = vi.fn(async request => {
+    if (request.kind === "cachedLabels") return [label];
+    if (request.kind === "cachedBody") return { plainText: "Message", attachments: [file("part-writer")] };
+    throw Error("Unexpected provider access");
+  });
+  const batch = vi.fn().mockResolvedValue({ batchId: "test", rows: [destination(filename)] });
+  render(<MailAttachmentBatch invoke={batch}>
+    <MailAttachmentBatchButton />
+    <CachedMailSearch current={owner.id} accounts={[owner]} observedReadAccess={new Map()}
+      invoke={local} gmail={gmail as Invoke} />
+  </MailAttachmentBatch>);
+  await screen.findByText(label.name);
+  fireEvent.change(screen.getByLabelText("Search Gmail label"), { target: { value: label.id } });
+  click("Search");
+  fireEvent.click(await screen.findByRole("button", { name: /Notes/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Queue attachment outline.txt" }));
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  click("Review queued attachments (1)");
+  const dialog = await screen.findByRole("dialog");
+  const source = details(within(dialog).getByRole("checkbox"));
+  expect(source).toContain(label.name);
+  expect(source).toContain(writer.address);
+  expect(dialog.innerHTML).not.toMatch(/Label_42|part-writer|opaque-gmail-id|private-b/);
+  expect(batch).toHaveBeenCalledExactlyOnceWith({ kind: "prepare", items: [{ name: filename, selection: "part-writer" }] });
+});
+
+it("keeps cross-account search sources through a failed save and removes only the chosen file", async () => {
+  const accounts = [
+    { id: first.accountId, address: editor.address, provider: "alibaba" },
+    { id: second.accountId, address: writer.address, provider: "gmail" },
+  ];
+  const shared = { subject: "Editorial calendar", sender: "Lin", hasAttachment: true };
+  const local = vi.fn().mockResolvedValue({ more: false, items: [
+    { ...shared, ...accounts[0], account: first.accountId, id: String(first.uid), epoch: first.uidValidity, folder: "Archive" },
+    { ...shared, ...accounts[1], account: second.accountId, id: second.id, epoch: null, folder: null },
+  ] });
+  const provider = vi.fn(async request => {
+    if (request.kind === "cachedFolders") return [];
+    if (request.kind === "cachedBody") return { text: "Notes", plainText: "Notes", attachments: [file(request.accountId)] };
+    if (request.kind === "downloadAttachment") return { saved: false };
+    throw Error("Unexpected provider access");
+  });
+  const batch = vi.fn(async request => {
+    if (request.kind !== "prepare") return null;
+    return request.items.length === 2 ? pair : { batchId: "remaining", rows: [destination(filename)] };
+  });
+  render(<MailAttachmentBatch invoke={batch as Invoke}>
+    <MailAttachmentBatchButton />
+    <CachedMailSearch current={first.accountId} accounts={accounts} observedReadAccess={new Map([[second.accountId, true]])}
+      invoke={local} gmail={provider as Invoke} alibaba={provider as Invoke} />
+  </MailAttachmentBatch>);
+  fireEvent.change(screen.getByLabelText("Search scope"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "Editorial" } });
+  click("Search");
+  for (const name of [/Editorial calendar.*writer@/, /Editorial calendar.*editor@/]) {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    fireEvent.click(await screen.findByRole("button", { name: "Queue attachment outline.txt" }));
+    click("Back to search results");
+  }
+  click("Review queued attachments (2)");
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(details(dialog.getAllByRole("checkbox")[0])).toContain(writer.address);
+  expect(details(dialog.getAllByRole("checkbox")[1])).toContain("Archive");
+  click("Save selected attachments");
+  const remove = await dialog.findByRole("button", { name: "Remove attachment from queue", description: /editor@example\.test.*Archive/ });
+  fireEvent.click(remove);
+  click("Done");
+  click("Review queued attachments (1)");
+  const remaining = within(await screen.findByRole("dialog"));
+  expect(details(remaining.getByRole("checkbox"))).toContain(writer.address);
+  expect(batch).toHaveBeenLastCalledWith({ kind: "prepare", items: [{ name: filename, selection: second.accountId }] });
+  expect(provider.mock.calls.filter(([r]) => r.kind === "downloadAttachment").map(([r]) => r)).toEqual([
+    { kind: "downloadAttachment", ...second, selection: second.accountId, part: 1, batch: { batchId: pair.batchId, index: 0 } },
+    { kind: "downloadAttachment", ...first, folder: "Archive", selection: first.accountId, part: 1, batch: { batchId: pair.batchId, index: 1 } },
+  ]);
 });
 
 it("can distinguish the same IMAP UID in two folders of one account", async () => {
