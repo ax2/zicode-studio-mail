@@ -451,8 +451,21 @@ dialog.mail-attachment-batch, dialog.mail-link-review {
   overflow-wrap: anywhere;
 }
 .mail-attachment-batch::backdrop, .mail-link-review::backdrop { background: var(--modal-backdrop, rgba(0, 0, 0, 0.5)); }
-.mail-attachment-batch li { margin-block: var(--space-2); }
-.mail-attachment-batch li p { margin-block: var(--space-1); }
+dialog.mail-attachment-batch { padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.mail-attachment-batch > h2 { margin: 0; font-size: var(--font-size-lg); }
+.mail-attachment-batch ul { list-style: none; padding: 0; margin-block: var(--space-3); }
+.mail-attachment-batch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+.mail-attachment-batch li > div { flex: 1 1 65%; min-inline-size: 0; }
+.mail-attachment-batch li p { margin: 0; }
+.mail-attachment-batch .mail-attachment-account { font-weight: 600; }
+.mail-attachment-batch .mail-attachment-message { color: var(--text-secondary); font-size: var(--font-size-sm); margin-block-end: var(--space-1); }
 .mail-attachment-batch .ui-toolbar, .mail-link-review .ui-toolbar { flex-wrap: wrap; }
 .mail-body-link {
   padding: 0;
