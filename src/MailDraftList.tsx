@@ -46,7 +46,7 @@ export function MailDraftList({ drafts, selected, disabled, onSelect, children }
     input.current?.focus();
   }
 
-  function handleKey(event: KeyboardEvent<HTMLInputElement>) {
+  function handleKey(event: KeyboardEvent<HTMLElement>) {
     if (isImeComposing(event.nativeEvent)) return;
     if (event.key === "ArrowDown" && event.currentTarget === input.current && list.current && !disabled) {
       event.preventDefault();
@@ -101,7 +101,8 @@ export function MailDraftList({ drafts, selected, disabled, onSelect, children }
         const description = detail || count ? `${id}-${index}` : undefined;
         return <li key={draft.id}>
           <button type="button" className="ui-button" disabled={disabled} aria-pressed={selected === draft.id}
-            aria-label={number ? `${title} · ${number}` : title} aria-describedby={description} onClick={() => onSelect(draft)}>
+            aria-label={number ? `${title} · ${number}` : title} aria-describedby={description}
+            onKeyDown={handleKey} onClick={() => onSelect(draft)}>
             <span className="mail-draft-title">
               <bdi translate="no" title={title}>{title}</bdi>
               {number && <span className="mail-draft-number">{number}</span>}

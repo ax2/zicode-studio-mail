@@ -75,6 +75,34 @@ it("combines text and file filters, restores the current row without selecting i
   expect(onSelect).not.toHaveBeenCalled();
 });
 
+it("clears both filters from a keyboard-focused result without opening it", () => {
+  const onSelect = vi.fn();
+  render(list([notes, travel], onSelect));
+  fireEvent.click(toggle());
+  input("café");
+  fireEvent.keyDown(search(), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(button(second));
+  fireEvent.keyDown(button(second), { key: "Escape", isComposing: true });
+  expect(search().value).toBe("café");
+  expect(fireEvent.keyDown(button(second), { key: "Escape" })).toBe(false);
+  expect(search().value).toBe("");
+  expect(toggle().checked).toBe(false);
+  expect(rows()).toHaveLength(2);
+  expect(document.activeElement).toBe(search());
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(button(second), { key: "Escape" })).toBe(true);
+});
+
+it("matches both the saved and displayed labels while filtering numbered drafts", () => {
+  const saved = { ...travel, subject: "Re\u200bview", recipient: "lin@\u2060example.test" };
+  render(list([notes, saved]));
+  fireEvent.click(toggle());
+  for (const term of [notes.subject, notes.recipient, saved.subject, saved.recipient]) {
+    input(term);
+    expect(rows()).toEqual([button(second)]);
+  }
+});
+
 it("keeps the filter clearable after the last file is removed and uses the newest metadata", () => {
   const view = render(list([notes, travel]));
   fireEvent.click(toggle());
