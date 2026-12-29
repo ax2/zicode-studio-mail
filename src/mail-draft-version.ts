@@ -8,19 +8,29 @@ function sameLinks(left: Draft, right: Draft) {
     files.every(({ id, name, size }, i) => id === other[i].id && name === other[i].name && size === other[i].size);
 }
 
-// A text update increments the revision exactly once, without replacing links or files.
-// An older or internally contradictory snapshot cannot establish the outcome.
-export function checkDraftUpdate(previous: Draft[], attempted: Draft, rows: Draft[]) {
-  const before = previous.find(row => row.id === attempted.id);
-  const stored = rows.find(row => row.id === attempted.id);
-  if (!before || before.revision !== attempted.revision || !sameLinks(before, attempted)) throw Error("mail_storage");
+// An unchanged revision must still describe the saved draft, even if the editor has moved on.
+function readVersion(previous: Draft[], edit: Draft, rows: Draft[]) {
+  const before = previous.find(row => row.id === edit.id);
+  if (!before || before.revision !== edit.revision || !sameLinks(before, edit)) throw Error("mail_storage");
+  const stored = rows.find(row => row.id === edit.id);
   if (!stored) return null;
-  if (stored.revision === before.revision + 1) {
-    return sameDraftText(stored, attempted) && sameLinks(stored, attempted) ? stored : null;
-  }
-  if (stored.revision > before.revision) return null;
-  if (stored.revision !== before.revision || !sameDraftText(stored, before) || !sameLinks(stored, before)) {
-    throw Error("mail_storage");
-  }
+  if (stored.revision < before.revision || (stored.revision === before.revision &&
+    (!sameDraftText(stored, before) || !sameLinks(stored, before)))) throw Error("mail_storage");
   return stored;
+}
+
+// A text update increments the revision exactly once, without replacing links or files.
+export function checkDraftUpdate(previous: Draft[], attempted: Draft, rows: Draft[]) {
+  const stored = readVersion(previous, attempted, rows);
+  if (!stored || stored.revision === attempted.revision) return stored;
+  return stored.revision === attempted.revision + 1 && sameDraftText(stored, attempted) && sameLinks(stored, attempted)
+    ? stored : null;
+}
+
+// A deletion never advances a revision. A later version belongs to another edit.
+export function checkDraftDeletion(previous: Draft[], edit: Draft, rows: Draft[]) {
+  const stored = readVersion(previous, edit, rows);
+  if (!stored) return "delete-missing";
+  if (stored.revision !== edit.revision) return "conflict";
+  return sameDraftText(stored, edit) ? "delete-present" : "delete-present-dirty";
 }
