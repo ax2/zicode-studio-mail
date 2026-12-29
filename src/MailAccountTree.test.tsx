@@ -177,12 +177,12 @@ it("navigates active Portal folders and saved inactive folders with the same key
   expect(clicked).toHaveBeenCalledTimes(2);
 });
 
-it.each(["stay", "before switch", "before paint"])("reveals the active account after the folder portal mounts (focus: %s)", async move => {
+it.each(["stay", "before switch", "before paint", "deactivate", "switch back", "unmount"])("reveals the active account after the folder portal mounts (focus: %s)", async move => {
   const mail = fixture();
   const navigation = document.createElement("aside");
   document.body.append(navigation);
   try {
-    mail.mount(navigation);
+    const view = mail.mount(navigation);
     await screen.findByRole("button", { name: "Personal mail Unread" });
     const tree = within(navigation);
     const account = tree.getByRole("button", { name: "Open mailbox team@example.test (Alibaba Mail)" });
@@ -198,8 +198,16 @@ it.each(["stay", "before switch", "before paint"])("reveals the active account a
     expect(account.ariaCurrent).toBe("true");
     expect(reveal).not.toHaveBeenCalled();
     if (move === "before paint") drafts.focus();
+    if (move === "deactivate" || move === "switch back") {
+      const props = { invoke: mail.local as Invoke, gmailTransport: mail.gmail as Invoke,
+        transport: mail.alibaba as Invoke, navigationTarget: navigation };
+      view.rerender(<Mail {...props} workspaceActive={false} />);
+      if (move === "switch back") view.rerender(<Mail {...props} />);
+    }
+    if (move === "unmount") view.unmount();
     act(() => { vi.advanceTimersToNextFrame(); });
-    expect(document.activeElement).toBe(move === "stay" ? account : drafts);
+    if (move === "stay") expect(document.activeElement).toBe(account);
+    if (move.startsWith("before")) expect(document.activeElement).toBe(drafts);
     if (move === "stay") expect(reveal).toHaveBeenCalledExactlyOnceWith({ block: "nearest", inline: "nearest" });
     else expect(reveal).not.toHaveBeenCalled();
   } finally {

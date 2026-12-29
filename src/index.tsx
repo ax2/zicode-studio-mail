@@ -628,7 +628,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     } : null}>
     <MailboxRetryContext.Provider value={profile.retries}>
     <MailAccountTree accounts={accounts} current={account} gmail={gmailTransport} alibaba={transport} blocked={accountSwitchBlocked}
-      navigationTarget={navigationTarget} navigationHidden={view !== "mail"}
+      navigationTarget={navigationTarget} navigationHidden={view !== "mail"} workspaceActive={workspaceActive}
       openDrafts={inWorkspace && account ? () => {
         focusPane.current = "drafts";
         setPane("drafts");
