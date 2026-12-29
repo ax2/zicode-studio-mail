@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { CachedMailSearch } from "../src/CachedMailSearch";
+import type { Invoke } from "../src";
 import { accounts, provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
 
@@ -68,6 +69,40 @@ it("reopens, renames and removes a saved search without storing the keyword or l
   expect(await list("demo-a")).toEqual({ supportsExpectedName: true, selected: null, views: [] });
   click("Search");
   await screen.findByText("Archived note");
+});
+
+it.each(accounts)("rechecks the submitted view without replacing later $provider search edits", async account => {
+  setLocale("en");
+  const local = withSamples(memoryMail());
+  const requests: unknown[] = [];
+  const invoke: Invoke = async <T,>(request: Record<string, unknown>) => {
+    requests.push(request);
+    const result = await local<T>(request);
+    // The save commits, then both its receipt and the first read-back are lost.
+    if (requests.length === 2 || requests.length === 3) throw Error("mail_storage");
+    return result;
+  };
+  render(<CachedMailSearch splitPanes current={account.id} accounts={accounts} observedReadAccess={new Map()}
+    invoke={invoke} gmail={provider(true)} alibaba={provider(false)} />);
+  const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  change("Search cached mail", "Private keyword");
+  click("Filters and saved searches");
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  change("Filter by sender", "Lin");
+  click("Save as view");
+  change("View name", "Reports");
+  click("Save");
+  const check = await screen.findByRole<HTMLButtonElement>("button", { name: "Check saved view" });
+  change("Filter by sender", account.provider === "gmail" ? "" : "Kim");
+  expect(check.disabled).toBe(false);
+  fireEvent.keyDown(screen.getByLabelText("View name"), { key: "Enter" });
+  await screen.findByText("Lin");
+  const list = { kind: "searchViews", account: account.id, action: { kind: "list" } };
+  const filters = { sender: "Lin", folder: "", start: "", end: "" };
+  expect(requests).toEqual([list, { ...list, action: { kind: "save", name: "Reports", filters } }, list, list]);
+  expect(screen.getByLabelText<HTMLInputElement>("Search cached mail").value).toBe("Private keyword");
+  expect(screen.getByLabelText<HTMLInputElement>("Filter by sender").value).toBe(account.provider === "gmail" ? "" : "Kim");
 });
 
 it.each(accounts)("clears combined filters and searches again within $provider", async account => {

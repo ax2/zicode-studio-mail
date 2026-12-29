@@ -38,6 +38,39 @@ const archive = { ...inbox, folder: "Archive" };
 const views = (account, action = { kind: "list" }) => ({ kind: "searchViews", account, action });
 const filters = { sender: "Lin", folder: "Archive", start: "2026-12-21", end: "2026-12-21" };
 const saveView = { kind: "save", name: "归档", filters };
+const reports = new Map([
+  ["demo-a", { ...filters, sender: "Lin" }],
+  ["demo-g", { ...filters, sender: "Kim", folder: "INBOX" }],
+]);
+
+async function checkViewRecovery(call, server) {
+  const { requestViews } = await server.ssrLoadModule("/src/mail-view-changes.ts");
+  for (const [account, filters] of reports) {
+    const submitted = { kind: "save", name: "Reports", filters };
+    const requests = [];
+    const local = async request => {
+      requests.push(request);
+      const result = await call(request);
+      assert.equal(result.error, undefined);
+      // Lose the receipt after SQLite commits. Gmail also loses the first read.
+      if (request.action.kind === "save" || (account === "demo-g" && requests.length === 2)) {
+        throw Error("mail_storage");
+      }
+      return result.data;
+    };
+    const previous = { views: [] };
+    let outcome = await requestViews(local, account, previous, submitted, () => true);
+    const expected = [views(account, submitted), views(account)];
+    if (account === "demo-g") {
+      assert.equal(outcome.problem, "unconfirmed");
+      outcome = await requestViews(local, account, previous, outcome.submitted, () => true, true);
+      expected.push(views(account));
+    }
+    assert.deepEqual(requests, expected);
+    assert.equal(outcome.recovered, true);
+    assert.deepEqual(outcome.result.views, [{ id: outcome.result.selected, name: "Reports", filters }]);
+  }
+}
 try {
   let saved, cancellation, viewId, deletedId;
   await session(async call => {
@@ -109,8 +142,14 @@ try {
       { id: "1", folder: "Archive", epoch: 1, starred: false, revision: cancellation.revision });
     console.log("Verified offline stars across accounts, folders and restarts, including pending removal");
     deletedId = await reviewDrafts(server, call, directory);
+    await checkViewRecovery(call, server);
   });
   await session(async call => {
+    for (const [account, filters] of reports) {
+      const rows = (await call(views(account))).data.views;
+      assert.deepEqual(rows.map(({ name, filters }) => ({ name, filters })), [{ name: "Reports", filters }]);
+    }
+    console.log("Verified one saved view per account after lost receipts, read-only retry and restart");
     const drafts = async account => (await call({ kind: "drafts", account })).data;
     const gmail = await drafts("demo-g");
     assert.ok(deletedId && !gmail.some(row => row.id === deletedId));
