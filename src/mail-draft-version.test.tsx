@@ -71,6 +71,40 @@ it("checks the submitted text, keeps later edits and saves against the confirmed
   expect(screen.queryByText(/later edits/)).toBeNull();
 });
 
+it("does not accept a matching draft id and next revision from a different account", async () => {
+  setLocale("en");
+  const { invoke, read, write } = source([saved]);
+  write.mockResolvedValueOnce({ id: saved.id, revision: next.revision, account: "other" });
+  render(<Mail invoke={invoke} />);
+  await screen.findByRole("button", { name: saved.subject });
+  await click(saved.subject);
+  input(body, next.body);
+  await click(save);
+  expect(canLeave()).toBe(false);
+  expect(button("Add attachment").matches(":disabled")).toBe(true);
+  read.mockResolvedValueOnce([saved]);
+  await click(check);
+  expect(screen.getByText(/saved version is unchanged/)).toBeTruthy();
+  expect(screen.getByLabelText(body)).toHaveProperty("value", next.body);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it.each(["confirmed", "retry", "switched back", "conflict"])("does not focus a late version check after leaving Mail (%s)", async outcome => {
+  const { read, view, invoke, write } = await open();
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  await click(check);
+  view.rerender(<Mail invoke={invoke} workspaceActive={false} />);
+  if (outcome === "switched back" || outcome === "conflict") view.rerender(<Mail invoke={invoke} />);
+  await act(async () => finish(outcome === "retry" ? null : outcome === "conflict" ? [] : [next]));
+  expect(document.activeElement).toBe(document.body);
+  view.rerender(<Mail invoke={invoke} />);
+  expect(document.activeElement).toBe(document.body);
+  if (outcome === "conflict") expect(button(copy)).toBeTruthy();
+  expect(canLeave()).toBe(outcome === "confirmed" || outcome === "switched back");
+  expect(write).toHaveBeenCalledOnce();
+});
+
 it("confirms a lost response without writing again and updates the undo baseline", async () => {
   const { read, write } = await open(true);
   read.mockResolvedValueOnce([next]);

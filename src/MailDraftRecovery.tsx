@@ -36,16 +36,22 @@ export function MailDraftRecovery({ state, busy, hasError, onCopy, onCheckVersio
   const copy = useRef<HTMLButtonElement>(null);
   const result = useRef<HTMLParagraphElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  const checking = useRef(false);
+  const checking = useRef<"pending" | "interrupted" | null>(null);
+  // A read may finish while Mail is hidden or after a round trip to another app.
+  useLayoutEffect(() => {
+    if (!autoFocus && checking.current) checking.current = "interrupted";
+  }, [autoFocus]);
   useLayoutEffect(() => {
     if (busy) return;
-    const target = needsDraftCopy(state) ? copy.current : checking.current ? result.current ?? retry.current : null;
-    checking.current = false;
+    const check = checking.current;
+    checking.current = null;
+    if (check === "interrupted") return;
+    const target = needsDraftCopy(state) ? copy.current : check ? result.current ?? retry.current : null;
     if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
   }, [state, busy]);
 
   if (onCheckVersion) return <button type="button" className="ui-button" ref={retry}
-    onClick={() => { checking.current = true; onCheckVersion(); }}>{t("Check saved version")}</button>;
+    onClick={() => { checking.current = "pending"; onCheckVersion(); }}>{t("Check saved version")}</button>;
   if (!hasError && (state === "checked" || state === "checked-dirty" || state === "update-missing")) {
     return <p role="status" tabIndex={-1} ref={result}>{t(checkedMessages[state])}</p>;
   }

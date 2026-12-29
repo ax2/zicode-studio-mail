@@ -188,10 +188,27 @@ export async function reviewDrafts(server, call, directory, deliver) {
     assert.equal(editor.value, "Later edits");
     assert.equal(canLeave(), false);
     assert.equal(writes, start + 1);
+
+    // Lose the update response on the same draft. Checking revision 2 must
+    // neither replay that write nor discard the newer text in the editor.
+    loseReceipt = true;
     editor.focus();
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
-    await waitFor(() => assert.equal(canLeave(), true));
+    await screen.findByRole("button", { name: "Check saved version" });
+    assert.equal(document.activeElement, editor);
+    input("Message body", "Third version");
+    await click("Check saved version");
+    await screen.findByText("The last update was saved. Your later edits still need saving.");
+    assert.equal(editor.value, "Third version");
+    assert.equal(canLeave(), false);
     assert.equal(writes, start + 2);
+    const stored = (await savedDrafts()).find(row => row.subject === "Lost receipt");
+    assert.equal(stored.revision, 2);
+    assert.equal(stored.body, "Later edits");
+    editor.focus();
+    fireEvent.keyDown(editor, { key: "s", metaKey: true });
+    await waitFor(() => assert.equal(canLeave(), true));
+    assert.equal(writes, start + 3);
     assert.equal(submissions.length, 2);
   } finally {
     app?.destroy();

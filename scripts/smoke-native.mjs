@@ -121,9 +121,9 @@ try {
     assert.deepEqual(await drafts("demo-a"), []);
     const recovered = gmail.filter(row => row.subject === "Lost receipt");
     assert.equal(recovered.length, 1);
-    assert.equal(recovered[0].revision, 2);
-    assert.equal(recovered[0].body, "Later edits");
-    console.log("Verified a lost keyboard save, read-only confirmation and a single updated draft after restart");
+    assert.equal(recovered[0].revision, 3);
+    assert.equal(recovered[0].body, "Third version");
+    console.log("Verified lost create and update responses, read-only checks and a single third revision after restart");
     console.log("Verified Ctrl+S and Meta+S, repeated keys, unsaved warning, account isolation and SQLite restart");
   });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");

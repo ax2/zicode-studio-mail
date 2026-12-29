@@ -25,7 +25,7 @@ type Check =
   | { kind: "found"; id: string }
   | { kind: "ambiguous" | "unavailable" | "changed" };
 type Pending = { attempted: Draft; result: Check };
-type Receipt = { id: string; revision: number };
+type Receipt = { id: string; revision: number; account?: string };
 
 function rejectedBeforeSave(reason: unknown) {
   return /\bmail_(invalid|account_not_found|conflict)\b/.test(String(reason));
@@ -102,6 +102,7 @@ export function useDraftSave(scope: Scope) {
       }
       if (!current()) return;
       if (typeof saved?.id !== "string" || !saved.id.trim() ||
+        (saved.account !== undefined && saved.account !== account) ||
         !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
         (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id)) ||
         (check?.kind === "found" && check.id === saved.id)) {
