@@ -1,22 +1,16 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { JSDOM } from "jsdom";
+import { installMailDom } from "./mail-dom.mjs";
 
 // Run against the real dev host and its temporary SQLite file. Only the provider
 // is test-controlled. The normal offline app never gets a send-capable transport.
 export async function reviewDrafts(server, call, directory, deliver) {
-  const dom = new JSDOM("<body><div id='nav'></div><div id='mail'></div></body>", { url: "http://127.0.0.1/" });
-  const restore = [];
-  for (const name of ["window", "document", "navigator", "HTMLElement", "HTMLButtonElement", "Element",
-    "Node", "CustomEvent", "Event", "localStorage", "getComputedStyle"]) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true });
-    restore.push(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
-  }
+  const restore = installMailDom();
   let app;
   try {
-    const { configure, fireEvent, screen, waitFor } = await import("@testing-library/dom");
+    const { configure, fireEvent, within, waitFor } = await import("@testing-library/dom");
+    const screen = within(document.body);
     configure({ asyncUtilTimeout: 8000 });
     const { setupMailApp } = await server.ssrLoadModule("/src/index.tsx");
     const { withSamples, provider } = await server.ssrLoadModule("/dev/fixtures.ts");
@@ -172,9 +166,6 @@ export async function reviewDrafts(server, call, directory, deliver) {
     }
   } finally {
     app?.destroy();
-    // React may finish scheduler work on the following turn after unmount.
-    await new Promise(resolve => setImmediate(resolve));
-    dom.window.close();
-    for (const reset of restore.reverse()) reset();
+    await restore();
   }
 }

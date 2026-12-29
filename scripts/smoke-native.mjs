@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { reviewSampleDrafts } from "./review-sample-drafts.mjs";
 import { reviewSampleRead } from "./review-sample-read.mjs";
 import { reviewDrafts } from "./review-native-drafts.mjs";
+import { reviewNativeStars } from "./review-native-stars.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -122,6 +123,7 @@ try {
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
   await reviewSampleDrafts(session);
   await reviewSampleRead(session);
+  await reviewNativeStars(session);
 } finally {
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }
