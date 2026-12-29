@@ -1,9 +1,10 @@
 import type { SavedView, ViewAction, ViewList } from "./mail-view-changes";
 
-type Save = Extract<ViewAction, { kind: "save" }>;
+export type Save = Extract<ViewAction, { kind: "save" }>;
 type Outcome =
   | { result: ViewList; conflict: false; recovered: boolean }
-  | { problem: "absent" | "duplicate" | "unconfirmed" };
+  | { problem: "absent" | "duplicate" }
+  | { problem: "unconfirmed"; submitted: Save };
 
 export function sameView(a: Pick<SavedView, "name" | "filters">, b: SavedView) {
   return a.name === b.name && a.filters.folder === b.filters.folder && a.filters.sender === b.filters.sender &&
@@ -36,6 +37,6 @@ export async function saveView(action: Save, previous: ViewList, send: (action: 
     if (!sameView(action, found)) return { problem: "duplicate" };
     return { result: { ...result, selected: found.id }, conflict: false, recovered: true };
   } catch {
-    return { problem: "unconfirmed" };
+    return { problem: "unconfirmed", submitted: action };
   }
 }

@@ -119,6 +119,33 @@ it.each(["click", "Enter"])("rechecks read-only after a failed recovery by %s, i
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("never confirms another window's filters even if the live search now matches them", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [] }).mockRejectedValueOnce(Error("mail_storage"))
+    .mockRejectedValueOnce(Error("mail_storage")).mockResolvedValueOnce({ views: [different] });
+  const { app, onApply } = await setup(invoke);
+  await click("Save");
+  app.rerender(<MailSearchViews account="a" gmail={false} invoke={invoke} onApply={onApply} blocked={false}
+    filters={different.filters} folders={[]} onEdit={vi.fn()} />);
+  await click(check);
+  expect(invoke.mock.calls).toEqual([[list], [save], [list], [list]]);
+  keptInput();
+  expect(screen.getByRole("alert").textContent).toContain("already exists");
+  expect(onApply).not.toHaveBeenCalled();
+});
+
+it("does not pull focus away from later search edits when a recovery finishes", async () => {
+  let finish!: (value: unknown) => void;
+  const waiting = new Promise(resolve => { finish = resolve; });
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [] }).mockResolvedValueOnce(null).mockReturnValueOnce(waiting);
+  await setup(invoke);
+  await click("Save");
+  const sender = screen.getByLabelText("Filter by sender");
+  sender.focus();
+  await act(async () => finish({ views: [view] }));
+  expect(screen.getByLabelText<HTMLSelectElement>("Saved searches").value).toBe(view.id);
+  expect(document.activeElement === sender).toBe(true);
+});
+
 it("keeps an ambiguous or foreign recovery list out of the view picker", async () => {
   const invoke = vi.fn().mockResolvedValueOnce({ views: [] }).mockResolvedValueOnce(null)
     .mockResolvedValueOnce({ views: [view, different] })

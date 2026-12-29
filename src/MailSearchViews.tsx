@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
 import { requestViews, type ViewAction, type ViewList } from "./mail-view-changes";
+import type { Save } from "./mail-view-save";
 
 export const emptyFilters = { sender: "", start: "", end: "" };
 export type SearchFilters = typeof emptyFilters & { folder: string };
@@ -59,7 +60,9 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const [mode, setMode] = useState<Mode>();
   const [busy, setBusy] = useState(false);
   const [recovered, setRecovered] = useState(false);
-  const [error, setError] = useState<keyof typeof viewErrors>();
+  // Retry the submitted filters even if the user has changed the live search.
+  const [failure, setError] = useState<Exclude<keyof typeof viewErrors, "unconfirmed"> | Save>();
+  const error = typeof failure === "object" ? "unconfirmed" : failure;
   const errorId = useId();
   const selector = useRef<HTMLSelectElement>(null);
   const [name, setName] = useState("");
@@ -96,7 +99,8 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const savedFolder = folders.find(item => item.id === view?.filters.folder);
   const folderMissing = Boolean(view?.filters.folder && view.filters.folder !== "INBOX" && !savedFolder);
   const deletePrompt = useId();
-  const checkOnly = mode === "save" && error === "unconfirmed";
+  const retry = mode === "save" && typeof failure === "object" ? failure : undefined;
+  const canSubmit = mode === "delete" || Boolean(name.trim() && (mode === "rename" || retry || (!invalid && (active || folder))));
 
   async function request(kind: Mode | "list") {
     if (pending.current) return;
@@ -104,16 +108,16 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
     pending.current = key;
     const isCurrent = () => pending.current === key;
     const action: ViewAction = kind === "list" ? { kind } : kind === "save"
-      ? { kind, name: name.trim(), filters: { sender: sender.trim(), start, end, folder } }
+      ? retry ?? { kind, name: name.trim(), filters: { sender: sender.trim(), start, end, folder } }
       : kind === "rename" ? { kind, name: name.trim(), id: selected } : { kind, id: selected };
     setBusy(true);
-    if (!checkOnly) setError(undefined);
+    if (!retry) setError(undefined);
     setRecovered(false);
     try {
-      const response = await requestViews(invoke, account, saved, action, isCurrent, checkOnly);
+      const response = await requestViews(invoke, account, saved, action, isCurrent, Boolean(retry));
       if (!isCurrent() || !response) return;
       if ("problem" in response) {
-        setError(response.problem);
+        setError(response.problem === "unconfirmed" ? response.submitted : response.problem);
         return;
       }
       setError(undefined);
@@ -129,7 +133,10 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
       }
       setSelected(result.selected ?? "");
       setMode(undefined);
-      if (kind !== "list") toggle.current?.focus();
+      const doc = toggle.current?.ownerDocument;
+      if (kind !== "list" && doc && (doc.activeElement === doc.body || doc.activeElement === nameField.current)) {
+        toggle.current?.focus();
+      }
     } catch (cause) {
       if (!isCurrent()) return;
       setError(String(cause).includes("mail_view_duplicate") ? "duplicate" : "failed");
@@ -214,13 +221,13 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
             onKeyDown={event => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                if (name.trim() && (mode === "rename" || (!invalid && (active || folder)))) void request(mode);
+                if (canSubmit) void request(mode);
               }
             }} /></label>}
         <button type="button" className="ui-button ui-button--sm ui-button--primary"
           aria-describedby={mode === "delete" ? deletePrompt : undefined}
-          disabled={busy || (mode !== "delete" && !name.trim()) || (mode === "save" && (invalid || !(active || folder)))}
-          onClick={() => void request(mode)}>{t(mode === "delete" ? "Confirm deletion" : checkOnly ? "Check saved view" : "Save")}</button>
+          disabled={busy || !canSubmit}
+          onClick={() => void request(mode)}>{t(mode === "delete" ? "Confirm deletion" : retry ? "Check saved view" : "Save")}</button>
         <button type="button" className="ui-button ui-button--sm" disabled={busy} onClick={() => { edit(); toggle.current?.focus(); }}>{t("Cancel")}</button>
       </div>}
       {busy && <small role="status">{t("Loading…")}</small>}
