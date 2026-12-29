@@ -2,7 +2,7 @@ import { useContext, useId, useLayoutEffect, useRef } from "react";
 import { DraftRecoveryAutoFocus } from "./use-draft-save-shortcut";
 import { t } from "@zicode/studio-sdk";
 
-export type DraftState = "clean" | "dirty" | "conflict" | "delete-unknown" | "copied" | "recovered";
+export type DraftState = "clean" | "dirty" | "save-unknown" | "conflict" | "delete-unknown" | "copied" | "recovered";
 
 export function isDraftConflict(reason: unknown) {
   return String(reason).replace(/^Error:\s*/, "") === "mail_conflict";
@@ -10,6 +10,10 @@ export function isDraftConflict(reason: unknown) {
 
 export function needsDraftCopy(state: DraftState) {
   return state === "conflict" || state === "delete-unknown";
+}
+
+export function hasDraftChanges(state: DraftState) {
+  return state === "dirty" || state === "save-unknown" || needsDraftCopy(state);
 }
 
 export function MailDraftRecovery({ state, busy, hasError, onCopy }: {

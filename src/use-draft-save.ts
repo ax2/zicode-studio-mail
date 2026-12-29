@@ -2,7 +2,8 @@ import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "r
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import { readDrafts } from "./mail-draft-list";
-import { type DraftState, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
+import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
+import { sameDraftText, useDraftChange } from "./use-draft-change";
 
 type Scope = {
   invoke: Invoke;
@@ -25,10 +26,6 @@ type Check =
 type Pending = { attempted: Draft; result: Check };
 type Receipt = { id: string; revision: number };
 
-function sameDraftText(left: Draft, right: Draft) {
-  return left.recipient === right.recipient && left.subject === right.subject && left.body === right.body;
-}
-
 // Text cannot establish who created a draft. Only offer a matching new plain
 // draft, and read its identity and contents again after explicit selection.
 async function findMatch({ invoke, account, drafts, edit }: Scope) {
@@ -48,11 +45,12 @@ export function useDraftSave(scope: Scope) {
   const { invoke, account, edit, drafts, draftState, blocked, run,
     setEdit, setDrafts, setDraftState, setError, localMailError } = scope;
   const conflict = needsDraftCopy(draftState);
+  const change = useDraftChange(scope);
   const [pending, setPending] = useState<Pending>();
   const check = pending?.result;
   const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
     ? "edited" as const : check?.kind;
-  const unsaved = draftState === "dirty" || conflict;
+  const unsaved = hasDraftChanges(draftState);
   useLayoutEffect(() => { setPending(undefined); }, [account, edit.id, edit.revision, invoke, unsaved]);
 
   async function review(current: () => boolean, previous?: Pending) {
@@ -84,6 +82,9 @@ export function useDraftSave(scope: Scope) {
       const { recipient, subject, body } = edit;
       const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
       const { id, revision } = candidate;
+      // Once a write starts, undo alone cannot establish what is on disk.
+      if (!separate) setPending(undefined);
+      if (!asCopy) setDraftState("save-unknown");
       let saved: Receipt;
       try {
         saved = await invoke<Receipt>({ kind: "save", account, id, revision, recipient, subject, body });
@@ -126,5 +127,5 @@ export function useDraftSave(scope: Scope) {
     void run(async current => { await review(current, pending); });
   }
 
-  return { saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
+  return { change, saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
 }

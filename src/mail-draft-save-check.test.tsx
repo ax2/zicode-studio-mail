@@ -309,3 +309,41 @@ it.each(["first read", "opening"])("ignores another profile's delayed result dur
   expect(next).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledOnce();
 });
+
+it.each(["new", "copy"])("restores the read-only check after undoing edits to an unconfirmed %s", async kind => {
+  const copying = kind === "copy";
+  const { write, read } = await setup(copying ? [original] : []);
+  read.mockResolvedValue([match]);
+  await click(copying ? copy : save);
+  expect(button(open)).toBeTruthy();
+  change("Message body", fields.body + "!");
+  change("Recipient", "other@example.test");
+  change("Message body", fields.body);
+  expect(screen.queryByRole("button", { name: open })).toBeNull();
+  expect(button(keep)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: copying ? copy : save })).toBeNull();
+  change("Recipient", fields.recipient);
+  kept();
+  expect(screen.queryByRole("button", { name: copying ? copy : save })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+  read.mockResolvedValueOnce([{ ...match, id: "different" }]);
+  await click(open);
+  kept();
+  expect(button(check)).toBeTruthy();
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("forgets the uncertain save when the user discards the edit and starts over", async () => {
+  const { write, read } = await setup();
+  read.mockResolvedValue([match]);
+  await click(save);
+  expect(button(open)).toBeTruthy();
+  vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+  await click("New draft");
+  change("Recipient", fields.recipient);
+  change("Mail subject", fields.subject);
+  change("Message body", fields.body);
+  expect(screen.queryByRole("button", { name: open })).toBeNull();
+  expect(button(save).disabled).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+});
