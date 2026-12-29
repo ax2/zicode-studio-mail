@@ -1,3 +1,4 @@
+import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
 import { MailStar } from "./MailStars";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
@@ -359,9 +360,10 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
   function retrySavedFolders() {
     void run(() => req<Folder[]>("cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
   }
-  function refreshFolders() {
-    void run(async isCurrent => {
-      const items = await req<Folder[]>("folders");
+  function refreshFolders(revision?: string, change?: FolderChange) {
+    return run(async isCurrent => {
+      const items = revision && change ? await changeFolder<Folder>(invoke, id, revision, change)
+        : await req<Folder[]>("folders");
       if (!isCurrent()) return;
       applySavedFolders(items);
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
@@ -548,7 +550,8 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === folder) refreshFolderNow(); });
         }} keepCurrent disabled={busy && activity !== "background-sync"} unreadCount={loadedUnreadCount(page?.messages)}>
-          <button className="ui-button" type="button" disabled={!canReadFromServer} data-keep-function-area-open onClick={refreshFolders}>{t("Refresh folder list")}</button>
+          <MailFolderEditor rows={folders} sample={isolated} save={refreshFolders} />
+          <button className="ui-button" type="button" disabled={!canReadFromServer && !isolated} data-keep-function-area-open onClick={() => void refreshFolders()}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>
             <button className="ui-button" type="button" data-keep-function-area-open onClick={retrySavedFolders}>{t("Retry saved IMAP folders")}</button>
