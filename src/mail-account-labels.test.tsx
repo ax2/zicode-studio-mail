@@ -63,6 +63,21 @@ it("names both providers when an address is shared without repeating it", () => 
   expect(screen.getByRole("button", { name: "展开账号 writer@example.test · 阿里邮箱" })).toBeTruthy();
 });
 
+it("does not repeat an address used as a display name in the compact account picker", () => {
+  const mailbox = { ...first, displayName: first.address };
+  const select = vi.fn();
+  render(tree([mailbox, { ...mailbox, id: "other", provider: "alibaba" }, second], select));
+  const picker = screen.getByRole("combobox", { name: "Mail account" });
+  const options = within(picker).getAllByRole("option");
+  expect(options.map(option => option.textContent)).toEqual([
+    "writer@example.test · Gmail",
+    "writer@example.test · Alibaba Mail",
+    "Desk · reports@example.test · Gmail",
+  ]);
+  fireEvent.change(picker, { target: { value: "other" } });
+  expect(select).toHaveBeenCalledExactlyOnceWith("other");
+});
+
 it.each([
   ["Shared  desk", "Shared desk"],
   ["Cafe\u0301", "Café"],

@@ -214,8 +214,8 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           void onSelect(select.value);
         }}>
           {!current && <option value="" disabled>{t("Select a mailbox")}</option>}
-          {accounts.map(account => <option key={account.id} value={account.id}>
-            {account.displayName ? `${account.displayName} · ` : ""}{account.address} · {providerName(account.provider)}
+          {rows.map(({ account, name }) => <option key={account.id} value={account.id}>
+            {name !== account.address ? `${name} · ` : ""}{account.address} · {providerName(account.provider)}
             {account.isDefault ? ` · ${t("Default sender")}` : ""}
           </option>)}
         </select>
