@@ -2,5 +2,7 @@
   "sdk/PageHeaderActions.tsx": "shared/frontend/src/shared/PageHeaderActions.tsx",
   "sdk/ime.ts": "shared/frontend/src/shared/ime.ts",
   "sdk/index.ts": "core/index.ts",
-  "sdk/package.json": "core/package.json"
+  "sdk/package.json": "core/package.json",
+  "sdk/standalone-settings-server.js": "shared/public/standalone-settings-server.js",
+  "sdk/standalone-settings.ts": "shared/frontend/src/standalone-settings.ts"
 }
