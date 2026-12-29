@@ -1,0 +1,130 @@
+import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "react";
+import { t } from "@zicode/studio-sdk";
+import type { Draft, Invoke } from "./index";
+import { readDrafts } from "./mail-draft-list";
+import { type DraftState, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
+
+type Scope = {
+  invoke: Invoke;
+  account: string;
+  edit: Draft;
+  drafts: Draft[];
+  draftState: DraftState;
+  blocked: boolean;
+  run: (action: (current: () => boolean) => Promise<void>, failed?: (reason: unknown) => void) => Promise<void>;
+  setEdit: (draft: Draft) => void;
+  setDrafts: Dispatch<SetStateAction<Draft[]>>;
+  setDraftState: (state: DraftState) => void;
+  setError: (message: string) => void;
+  localMailError: (reason: unknown) => string;
+};
+
+type Check =
+  | { kind: "found"; id: string }
+  | { kind: "ambiguous" | "unavailable" | "changed" };
+type Pending = { attempted: Draft; result: Check };
+type Receipt = { id: string; revision: number };
+
+function sameDraftText(left: Draft, right: Draft) {
+  return left.recipient === right.recipient && left.subject === right.subject && left.body === right.body;
+}
+
+// Text cannot establish who created a draft. Only offer a matching new plain
+// draft, and read its identity and contents again after explicit selection.
+async function findMatch({ invoke, account, drafts, edit }: Scope) {
+  const rows = await readDrafts(invoke, account);
+  if (rows.some(row => "account" in row && row.account !== account)) throw Error("mail_storage");
+  const known = new Set(drafts.map(row => row.id));
+  const matches = rows.filter(row => !known.has(row.id) && sameDraftText(row, edit));
+  if (!matches.length) return { kind: "missing" } as const;
+  const [match] = matches;
+  if (matches.length !== 1 || !match.id || match.revision !== 1 || match.gmailReply || match.attachments?.length) {
+    return { kind: "ambiguous" } as const;
+  }
+  return { kind: "found", id: match.id, rows, match } as const;
+}
+
+export function useDraftSave(scope: Scope) {
+  const { invoke, account, edit, drafts, draftState, blocked, run,
+    setEdit, setDrafts, setDraftState, setError, localMailError } = scope;
+  const conflict = needsDraftCopy(draftState);
+  const [pending, setPending] = useState<Pending>();
+  const check = pending?.result;
+  const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
+    ? "edited" as const : check?.kind;
+  const unsaved = draftState === "dirty" || conflict;
+  useLayoutEffect(() => { setPending(undefined); }, [account, edit.id, edit.revision, invoke, unsaved]);
+
+  async function review(current: () => boolean, previous?: Pending) {
+    if (!current()) return true;
+    // Compare the original write, even if the author has since changed every field.
+    const attempted = previous?.attempted ?? edit;
+    const result = await findMatch({ ...scope, edit: attempted }).catch(() => null);
+    if (!current()) return true;
+    const offered = previous?.result;
+    if (!result) setPending({ attempted, result: { kind: "unavailable" } });
+    else if (result.kind === "missing" && !previous) {
+      setPending(undefined);
+      return false;
+    } else if (result.kind === "ambiguous") setPending({ attempted, result: { kind: "ambiguous" } });
+    else if (result.kind === "missing" || (offered?.kind === "found" && offered.id !== result.id)) {
+      setPending({ attempted, result: { kind: "changed" } });
+    } else if (offered?.kind === "found") {
+      const { recipient, subject, body } = edit;
+      setDrafts(result.rows);
+      setEdit({ ...result.match, recipient, subject, body });
+      setDraftState(sameDraftText(result.match, edit) ? "clean" : "dirty");
+    } else setPending({ attempted, result: { kind: "found", id: result.id } });
+    return true;
+  }
+
+  function saveDraft(asCopy = false, separate = false) {
+    if (blocked || !unsaved || asCopy !== conflict || separate !== Boolean(check)) return;
+    void run(async current => {
+      const { recipient, subject, body } = edit;
+      const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
+      const { id, revision } = candidate;
+      let saved: Receipt;
+      try {
+        saved = await invoke<Receipt>({ kind: "save", account, id, revision, recipient, subject, body });
+      } catch (reason) {
+        if (!id && !/\bmail_(invalid|account_not_found|conflict)\b/.test(String(reason)) && await review(current)) return;
+        throw reason;
+      }
+      if (!current()) return;
+      if (typeof saved?.id !== "string" || !saved.id.trim() ||
+        !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
+        (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id)) ||
+        (check?.kind === "found" && check.id === saved.id)) {
+        if (!id && await review(current)) return;
+        setError(t("Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying."));
+        return;
+      }
+      const draft = { ...candidate, id: saved.id, revision: saved.revision };
+      setEdit(draft);
+      setDraftState(!asCopy ? "clean" : draftState === "delete-unknown" ? "recovered" : "copied");
+      if (!asCopy && !separate) {
+        setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
+        return;
+      }
+      // A conflict or an earlier uncertain write may have changed the list.
+      const rows = await readDrafts(invoke, account).catch(() => null);
+      if (!current()) return;
+      if (rows !== null) setDrafts([draft, ...rows.filter(item => item.id !== draft.id)]);
+      else {
+        setDrafts(old => [draft, ...old.filter(item => item.id !== edit.id)]);
+        setError(t("The copy was saved. Reload drafts to see other changes."));
+      }
+    }, reason => {
+      if (!asCopy && edit.id && isDraftConflict(reason)) setDraftState("conflict");
+      else setError(localMailError(reason));
+    });
+  }
+
+  function checkSaved() {
+    if (blocked || !pending) return;
+    void run(async current => { await review(current, pending); });
+  }
+
+  return { saveDraft, check: status, checkSaved, saveSeparately: () => saveDraft(conflict, true) };
+}

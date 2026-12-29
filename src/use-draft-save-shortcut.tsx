@@ -15,12 +15,12 @@ type PendingSave = {
 // Keyboard saves own their focus even when the result arrives after leaving Mail.
 export const DraftRecoveryAutoFocus = createContext(true);
 
-export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, edit, onSave }: {
+export function useDraftSaveShortcut({ account, active, busy, dirty, needsReview, edit, onSave }: {
   account: string;
   active: boolean;
   busy: boolean;
   dirty: boolean;
-  conflict: boolean;
+  needsReview: boolean;
   edit: Draft;
   onSave: () => void;
 }) {
@@ -41,7 +41,7 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, e
       field.ownerDocument.activeElement !== field || field.closest("[hidden], [inert]")) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat || busy || !dirty || conflict || field.matches(":disabled")) return;
+    if (event.repeat || busy || !dirty || needsReview || field.matches(":disabled")) return;
     pending.current = {
       account, field, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0,
       direction: field.selectionDirection, revision: edit.revision,
@@ -84,7 +84,7 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, e
 
   return {
     handlers: {
-      "aria-keyshortcuts": conflict ? undefined : "Control+S Meta+S",
+      "aria-keyshortcuts": needsReview ? undefined : "Control+S Meta+S",
       onKeyDown,
       onCompositionStart() { if (active) composing.current = account; },
       onCompositionEnd() { composing.current = null; },
@@ -92,7 +92,7 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, conflict, e
     },
     autoFocusRecovery: active && status !== "saving",
     feedback: <div className="mail-draft-save-hint" aria-live="polite" role={status === "saved" ? "status" : undefined}>
-      {conflict ? t("Review the draft warning below before saving.") :
+      {needsReview ? t("Review the draft warning below before saving.") :
         status === "saved" ? t("Draft saved locally.") : t("Save locally with Ctrl+S or ⌘S")}
     </div>,
   };

@@ -16,7 +16,8 @@ import { t, type Invoke as StudioInvoke } from "@zicode/studio-sdk";
 import {AlibabaInbox, type AlibabaActivity} from "./AlibabaInbox";
 import {GmailInbox, type GmailAccess, type GmailGrantLoss} from "./GmailInbox";
 import {CachedMailSearch} from './CachedMailSearch';
-import { type DraftState, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
+import { type DraftState, DraftSaveCheck, isDraftConflict, MailDraftRecovery, needsDraftCopy } from "./MailDraftRecovery";
+import { useDraftSave } from "./use-draft-save";
 import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
 import {MailDelivery} from "./MailDelivery";
@@ -427,45 +428,6 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       setDraftState("clean");
     });
   }
-  function saveDraft(asCopy = false) {
-    if (!dirty || recoveringAttachments || mailBusy || asCopy !== conflict) return;
-    void run(async isCurrent => {
-      const { recipient, subject, body } = edit;
-      const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
-      const { id, revision } = candidate;
-      const saved = await invoke<{ id: string; revision: number }>({
-        kind: "save", account, id, revision, recipient, subject, body,
-      });
-      if (!isCurrent()) return;
-      if (typeof saved?.id !== "string" || !saved.id.trim() ||
-        !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
-        (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id))) {
-        setError(t("Could not confirm the draft save. Your edits are still here. Check saved drafts before retrying."));
-        return;
-      }
-      const draft = { ...candidate, id: saved.id, revision: saved.revision };
-      setEdit(draft);
-      if (!asCopy) {
-        setDraftState("clean");
-        setDrafts(old => [draft, ...old.filter(item => item.id !== draft.id)]);
-        return;
-      }
-      setDraftState(draftState === "delete-unknown" ? "recovered" : "copied");
-      // The original may have been edited or deleted. Never reoffer its stale revision.
-      const rows = await readDrafts(invoke, account).catch(() => null);
-      if (!isCurrent()) return;
-      if (rows !== null) {
-        setDrafts([draft, ...rows.filter(item => item.id !== draft.id)]);
-      } else {
-        setDrafts(old => [draft, ...old.filter(item => item.id !== edit.id)]);
-        setError(t("The copy was saved. Reload drafts to see other changes."));
-      }
-    }, reason => {
-      if (!asCopy && edit.id && isDraftConflict(reason)) {
-        setDraftState("conflict");
-      } else setError(localMailError(reason));
-    });
-  }
   function deleteDraft() {
     void run(async isCurrent => {
       const prompt = draftDeletePrompt(drafts, edit);
@@ -588,6 +550,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }
   const recoveringAttachments = attachmentRefresh !== null;
   const draftBlocked = busy || recoveringAttachments || draftsUnavailable;
+  const { saveDraft, check, checkSaved, saveSeparately } = useDraftSave({
+    invoke, account, edit, drafts, draftState, blocked: draftBlocked || mailBusy,
+    run, setEdit, setDrafts, setDraftState, setError, localMailError,
+  });
   const savedDraftReady = Boolean(edit.id) && !recoveringAttachments;
   const canDownloadFromCurrent = gmail
     ? observedReadAccess.get(account) === true
@@ -600,7 +566,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const settingsBlocked = preferences.phase === "saving" || (view === "accounts" && busy);
   const shortcut = useDraftSaveShortcut({
     account, active: workspaceActive && view === "mail" && (!inWorkspace || pane === "drafts"),
-    busy: draftBlocked || mailBusy, dirty, conflict, edit, onSave: saveDraft,
+    busy: draftBlocked || mailBusy, dirty, needsReview: conflict || !!check, edit, onSave: saveDraft,
   });
   return <MailPaneSizing preferences={panePreferences}><MailImageContext.Provider value={{ accounts, invoke, choose: (id, enabled) => {
     const target = accounts.find(row => row.id === id);
@@ -720,8 +686,10 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     <label>{t("Recipient")}<input className="ui-input" disabled={recoveringAttachments} value={edit.recipient} onChange={e=>change("recipient",e.target.value)} /></label>
     <label>{t("Mail subject")}<input className="ui-input" disabled={recoveringAttachments} value={edit.subject} onChange={e=>change("subject",e.target.value)} /></label>
     <label>{t("Message body")}<textarea className="ui-textarea" id="studio-mail-compose-body" ref={composeBody} rows={8} disabled={recoveringAttachments} value={edit.body} onChange={e=>change("body",e.target.value)} /></label>
-    <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
-    <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
+    {check ? <DraftSaveCheck status={check} busy={busy || mailBusy} onCheck={checkSaved} onSeparate={saveSeparately} /> : <>
+      <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
+      <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCopy={() => saveDraft(true)} />
+    </>}
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
