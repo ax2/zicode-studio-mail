@@ -2,7 +2,8 @@ import { MailManagementFailure, requireMailConfirmation, type MailId, type MailM
 import { MailActionIcon, MailDraftActionButton } from "./MailActionIcon";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
-import type { MessageRef } from "./MailAttachments";
+import type { Draft, Invoke } from "./index";
+import type { Attachment, MessageRef } from "./MailAttachments";
 import { useSampleRead } from "./SearchReadAction";
 
 export type { MailManagementReceipt } from "./mail-management-receipt";
@@ -183,11 +184,31 @@ export function MailDraftWarning({ message }: { message: string }) {
   return <p className="mail-draft-warning" role="alert" ref={warning}>{message}</p>;
 }
 
-export function MailDraftActions({ children, disabled, forward }: { children?: ReactNode; disabled?: boolean; forward: () => void }) {
+export async function forwardMessage(invoke: Invoke, message: MessageRef, files?: Attachment[]) {
+  if (!files?.length) return invoke<Draft>({ kind: "forwardDraft", ...message });
+  const parts = files.map(({ id, selection }) => ({ id, selection }));
+  const draft = await invoke<Draft>({ kind: "forwardWithAttachmentsV1", ...message, parts });
+  if (draft?.attachments?.length !== files.length || files.some((file, index) =>
+    draft.attachments?.[index]?.name !== file.name || draft.attachments[index].size !== file.size)) {
+    throw Error("mail_draft_unconfirmed");
+  }
+  return draft;
+}
+
+export function MailDraftActions({ children, disabled, files, forward }: {
+  children?: ReactNode; disabled?: boolean; files?: Attachment[]; forward: (files?: Attachment[]) => void;
+}) {
+  const [include, setInclude] = useState(false);
+  const supported = files?.every(file => file.forwardVersion === 1 && file.selection);
+  const reason = supported ? undefined : t("This host cannot copy attachments. Save them and add them to the draft manually.");
   return <section className="ui-toolbar mail-message-actions" aria-label={t("Draft actions")}>
     {children}
-    <MailDraftActionButton action="forward" disabled={disabled} onClick={forward} />
-    <span>{t("The forward draft quotes saved text. Attachments are not included.")}</span>
+    <MailDraftActionButton action="forward" disabled={disabled} onClick={() => forward(include && supported ? files : undefined)} />
+    {files && files.length > 0 && <label title={reason}>
+      <input type="checkbox" disabled={disabled || !supported} aria-description={reason}
+        checked={Boolean(include && supported)} onChange={event => setInclude(event.target.checked)} />
+      {t("Include attachments ({count})").replace("{count}", String(files.length))}
+    </label>}
   </section>;
 }
 

@@ -129,6 +129,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const { draftActions, savingDraft, draftError, setDraftError } = useSearchDraft({
     source: readingRequest, access: readingAccess, onCreate: onReply, blocked: replyBlocked || loadingBody,
     hit: reading?.status === "ready" || reading?.status === "missing" ? reading.hit : undefined,
+    files: reading?.status === "ready" ? reading.body.attachments : undefined,
     canForward: reading?.status === "ready" && Boolean(reading.body.text?.trim()) && !attachmentRefresh,
   });
   const readKey = JSON.stringify(readingAccess?.message);

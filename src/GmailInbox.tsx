@@ -15,7 +15,7 @@ import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessage
 import { useMailListFilters } from "./use-mail-list-filters";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
-import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
+import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
@@ -755,8 +755,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
               <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
             </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
-             {onReply && <MailDraftActions disabled={draftBusy} forward={() => {
-               void run("forward", active => onReply(id, () => invoke<Draft>({kind:"forwardDraft",accountId:id,id:message.id}), active), () => {});
+             {onReply && <MailDraftActions key={JSON.stringify([id, message.id, body?.attachments, attachmentsNeedRefresh])}
+               files={attachmentsNeedRefresh ? undefined : body?.attachments} disabled={draftBusy} forward={files => {
+               void run("forward", active => onReply(id, () => forwardMessage(invoke, { accountId: id, id: message.id }, files), active), () => {});
              }}>
                <MailDraftActionButton action="reply" disabled={draftBusy} onClick={()=>{
                  setReplyRefresh(false);

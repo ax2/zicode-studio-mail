@@ -6,7 +6,7 @@ import { attachmentPositions, positionSuffix } from "./mail-attachment-names";
 
 export const MailPreviewActive = createContext(true);
 
-export type Attachment = { id: number; name: string; size: number; selection?: string };
+export type Attachment = { id: number; name: string; size: number; selection?: string; forwardVersion?: 1 };
 export type MessageRef = {accountId: string; id: string} | {accountId: string; folder?:string; uidValidity: number; uid: number};
 
 export type SampleTextPreview = (message: MessageRef, item: Attachment) => string | undefined;

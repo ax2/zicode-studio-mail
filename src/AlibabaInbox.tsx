@@ -16,7 +16,7 @@ import { useMailListFilters } from "./use-mail-list-filters";
 import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
-import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
+import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {t} from "@zicode/studio-sdk";
 import type {Draft,Invoke} from "./index";
@@ -429,10 +429,11 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
       if (mailErrorCode(error) === "mail_cache_empty" && current() && !lock.current) await req<Body>("read", ref);
     }
   });
-  function createDraft(kind: "replyDraft" | "forwardDraft", target: MessageRef) {
+  function createDraft(kind: "replyDraft" | "forwardDraft", target: MessageRef, files?: Attachment[]) {
     void run(async active => {
       if (!await discard() || !active()) return;
-      const draft = await req<Draft>(kind, target);
+      const draft = kind === "forwardDraft" ? await forwardMessage(invoke, { accountId: id, ...target }, files)
+        : await req<Draft>(kind, target);
       if (active()) onReply(draft);
     }, () => {}, { scopeCurrent: () => activeFolder.current === folder && activeMessage.current === target });
   }
@@ -594,7 +595,9 @@ export function AlibabaInbox({autoMarkRead = false, id,folder,setFolder,invoke,d
               <button className="ui-button" type="button" onClick={()=>readCached(selected)}>{t("Try again")}</button>
             </>:!busy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
-             <MailDraftActions disabled={draftBusy} forward={() => createDraft("forwardDraft", selected)}>
+             <MailDraftActions key={JSON.stringify([id, selected, body?.attachments, attachmentRefresh === selected])}
+               files={attachmentRefresh === selected ? undefined : body?.attachments} disabled={draftBusy}
+               forward={files => createDraft("forwardDraft", selected, files)}>
                <MailDraftActionButton action="reply" disabled={headerLimited||!chosen.replyTo||draftBusy}
                  onClick={() => createDraft("replyDraft", selected)} />
              </MailDraftActions>

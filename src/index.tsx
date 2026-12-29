@@ -57,6 +57,16 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
+function SampleDraftFiles({ files }: { files: NonNullable<Draft["attachments"]> }) {
+  const [open, setOpen] = useState(false);
+  return <div>
+    <button type="button" className="ui-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {t("Draft attachments ({count})").replace("{count}", String(files.length))}
+    </button>
+    {open && files.map(file => <div key={file.id} translate="no">{file.name} ({file.size} B)</div>)}
+  </div>;
+}
+
 export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,isolated = false,workspaceActive = true}:{
   invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;isolated?:boolean;
   openDefaultBrowserSettings?: () => Promise<void>;
@@ -687,6 +697,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <button className="ui-button" type="button" disabled={!dirty || conflict || recoveringAttachments} onClick={() => saveDraft()}>{t("Save draft")}</button>
       <MailDraftRecovery state={draftState} busy={busy || mailBusy} hasError={!!error} onCheckVersion={checkVersion} onCopy={() => saveDraft(true)} />
     </>}
+    {isolated && savedDraftReady && edit.attachments && edit.attachments.length > 0 &&
+      <SampleDraftFiles key={JSON.stringify([account, edit.id, edit.revision])} files={edit.attachments} />}
     {!isolated && savedDraftReady && <div>
       <button className="ui-button" type="button" ref={addAttachmentButton} disabled={dirty} onClick={event=>startAttachment(event.currentTarget)}>{t("Add attachment")}</button>
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}

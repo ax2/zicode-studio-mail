@@ -26,6 +26,17 @@ it("derives editable local replies from the original account, folder and message
   expect(await list(local, gmail.accountId)).toEqual([{ ...third, revision: 2, body: "收到，谢谢" }]);
 });
 
+it("rejects stale attachment selections instead of silently creating a text-only forward", async () => {
+  const local = memoryMail();
+  const imap = provider(false, local);
+  const parts = [{ id: 0, selection: "editor-outline" }, { id: 1, selection: "editor-checklist" }];
+  for (const invalid of [undefined, [], parts.slice(1), [parts[0], parts[0]]]) {
+    await expect(imap({ ...inbox, kind: "forwardWithAttachmentsV1", parts: invalid })).rejects.toThrow();
+  }
+  await expect(imap({ ...archive, kind: "forwardWithAttachmentsV1", parts: parts.slice(0, 1) })).rejects.toThrow();
+  expect(await list(local, inbox.accountId)).toEqual([]);
+});
+
 it.each([archive, gmail])("quotes only the fixed message text on forwarding from $accountId", async source => {
   const local = memoryMail();
   const invoke = provider(source === gmail, local);
