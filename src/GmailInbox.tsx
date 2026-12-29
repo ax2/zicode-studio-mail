@@ -117,6 +117,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     disabled: grant.modify !== true,
     archive: label === "INBOX",
     trash: label !== "TRASH",
+    trashReason: !grant.modify ? t("Authorize mail management") : undefined,
     targets: (label === "INBOX" || labels.some(item => item.id === label && item.type === "user"))
       ? labels.filter(item => item.type === "user" && item.id !== label) : [],
   };
@@ -592,7 +593,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       };
     void run("manage", active => reconcileMailMutation(
       ids,
-      () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
+      batch => invoke<MailManagementReceipt | null>({ ...write, ids: batch, accountId: id }),
       () => readManagedPage("list"),
       () => readManagedPage("cachedPage"),
       () => active() && activeLabel.current === label,
@@ -717,7 +718,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </MailboxDirectory>}
         messages={openReader => <>
           {page?<>
-            {list.controls}
+            {list.controls(managementSelection.selectAll)}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
             <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={m.id}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />

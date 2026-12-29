@@ -565,7 +565,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
       }}>{t("Retry cached search")}</button>}
     {page && <>
-      {controls}
+      {controls()}
       <ul className="mail-inbox-list">{visible.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button className="ui-button" type="button" {...resultProps(index, Boolean(reading && isSameMessage(reading.hit, hit)))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>

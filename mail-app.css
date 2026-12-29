@@ -240,7 +240,9 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   border-inline-start: var(--space-1) solid var(--warning);
   padding-inline-start: var(--space-2);
 }
+.mail-management-icons { display: inline-flex; gap: var(--space-1); }
 .mail-local .mail-message-actions select { inline-size: auto; max-inline-size: 100%; }
+.mail-local .mail-message-actions > select { inline-size: 7.25em; }
 .mail-message-header dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
