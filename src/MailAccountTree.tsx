@@ -84,11 +84,12 @@ function directoryRows(accounts: MailAccount[]) {
   return rows.map(({ account, name, key }) => ({ account, name, shared: counts.get(key) !== 1 }));
 }
 
-function AccountNode({ account, name, shared, active, blocked, invoke, connection, onSelect, onChange, directoryTarget }: {
+function AccountNode({ account, name, shared, active, focusEnabled, blocked, invoke, connection, onSelect, onChange, directoryTarget }: {
   account: MailAccount;
   name: string;
   shared: boolean;
   active: boolean;
+  focusEnabled: boolean;
   blocked: boolean;
   invoke?: Invoke;
   connection?: MailConnection;
@@ -115,12 +116,27 @@ function AccountNode({ account, name, shared, active, blocked, invoke, connectio
     return () => { live = false; };
   }, [account.id, active, connection, expanded, invoke, provider]);
 
+  // Leaving Mail cancels a pending reveal. Returning is not an account switch.
+  const wasActive = useRef(active);
   useLayoutEffect(() => {
-    if (!active || !folderFocus.current) return;
-    const doc = folderFocus.current.ownerDocument;
-    if (doc.activeElement === doc.body) button.current?.focus();
+    const switched = active && !wasActive.current;
+    wasActive.current = active;
+    const accountButton = button.current;
+    if (!switched || !accountButton) return;
+    const doc = accountButton.ownerDocument;
+    const restoreFolderFocus = folderFocus.current && doc.activeElement === doc.body;
     folderFocus.current = null;
-  }, [active]);
+    if (!focusEnabled) return;
+    if (restoreFolderFocus) accountButton.focus();
+    if (doc.activeElement !== accountButton) return;
+    // The new folder portal mounts after the old branch collapses.
+    const frame = requestAnimationFrame(() => {
+      if (doc.activeElement === accountButton) {
+        accountButton.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, focusEnabled]);
 
   const knownConnection = connection ?? savedConnection;
   const status = !invoke ? t(mailConnectionCopy["local-only"])
@@ -173,7 +189,7 @@ function AccountNode({ account, name, shared, active, blocked, invoke, connectio
   </li>;
 }
 
-export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, openDrafts, activePane = "inbox", children }: {
+export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, workspaceActive = true, openDrafts, activePane = "inbox", children }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -184,6 +200,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   onChange: (id: string, change: MailDirectoryChange) => void;
   navigationTarget?: HTMLElement;
   navigationHidden?: boolean;
+  workspaceActive?: boolean;
   openDrafts?: () => void;
   activePane?: MailPane;
   children?: ReactNode;
@@ -222,7 +239,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
       </label>
       <ul className="mail-directory-list mail-account-nodes">
         {rows.map(({ account, name, shared }) => <AccountNode key={account.id} account={account}
-          name={name} shared={shared} active={current === account.id} blocked={blocked}
+          name={name} shared={shared} active={current === account.id} focusEnabled={workspaceActive && !navigationHidden} blocked={blocked}
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
         {openDrafts && <li><div className="mail-directory-item">
