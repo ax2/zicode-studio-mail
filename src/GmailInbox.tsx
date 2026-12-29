@@ -1,3 +1,4 @@
+import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
@@ -492,9 +493,10 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       setCachedLabelsFailed(false);
     });
   }
-  function refreshLabels() {
-    void run("labels", async isCurrent => {
-      const items = await invoke<Label[]>({ kind: "labels", accountId: id });
+  function refreshLabels(revision?: string, change?: FolderChange) {
+    return run("labels", async isCurrent => {
+      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change)
+        : await invoke<Label[]>({ kind: "labels", accountId: id });
       if (!isCurrent()) return;
       setLabels(items);
       setCachedLabelsFailed(false);
@@ -710,7 +712,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === label) refreshFolderNow(); });
         }} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy) && busy !== "background-sync"} unreadCount={loadedUnreadCount(page?.items)}>
-          <button className="ui-button" type="button" disabled={!grant.read} data-keep-function-area-open onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
+          <MailFolderEditor gmail rows={labels} sample={isolated} save={refreshLabels} />
+          <button className="ui-button" type="button" disabled={!grant.read && !isolated} data-keep-function-area-open onClick={() => void refreshLabels()}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
             <button className="ui-button" type="button" data-keep-function-area-open onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>

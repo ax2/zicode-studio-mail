@@ -1,6 +1,7 @@
 import type { Invoke } from "../src";
 import type { SearchFilters } from "../src/MailSearchViews";
 import { previewSampleText, sampleAttachments } from "./sample-attachments";
+import { sampleFolders } from "./sample-folders";
 import { applySampleRead } from "./sample-read";
 
 export const accounts = [
@@ -71,16 +72,24 @@ async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[n
 
 // Only fixed, local samples are readable. No provider credentials or network transport.
 export function provider(gmail: boolean, local?: Invoke): Invoke {
+  const directories = sampleFolders(gmail);
   return (async (r: Record<string, unknown>) => {
     const rows = messages(String(r.accountId)).filter(row =>
-      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === (r.folder ?? "INBOX"));
+      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === ((gmail ? r.label : r.folder) ?? "INBOX"));
     const selected = () => rows.find(row => row.account === r.accountId && (gmail
       ? row.id === r.id : row.epoch === r.uidValidity && row.uid === r.uid));
     switch (r.kind) {
       case "status": return { connected: false, read: false, send: false, modify: false };
       case "credentialStatus": return { enabled: false, configured: false };
-      case "cachedFolders": return [{ id: "INBOX", name: "Inbox" }, { id: "Archive", name: "Archive" }];
-      case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
+      case "folders":
+      case "labels":
+      case "cachedFolders":
+      case "cachedLabels":
+      case "changeFolderV1":
+        if (!accounts.some(owner => owner.id === r.accountId && owner.provider === (gmail ? "gmail" : "alibaba"))) {
+          throw Error("mail_account_not_found");
+        }
+        return directories(String(r.accountId), r);
       case "cachedPage": {
         const items = local ? await applySampleRead(local, rows) : rows;
         return gmail ? { items, nextCursor: null } : { uidValidity: 1, messages: items, next: null };

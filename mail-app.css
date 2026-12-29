@@ -280,6 +280,14 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
 .mail-workspace-navigation { padding: 0 var(--space-2) var(--space-3); }
 .mail-workspace-navigation .mail-account-picker,
 .mail-workspace-navigation .mail-directory-picker { display: none; }
+.mail-folder-fields, .mail-folder-fields label {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+.mail-folder-fields { padding: var(--space-2); gap: var(--space-2); }
+.mail-folder-fields :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
 .mail-workspace-navigation .mail-directory-controls { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 .mail-workspace-navigation .mail-directory-list .mail-directory-open {
   white-space: normal;
