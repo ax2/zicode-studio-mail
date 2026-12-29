@@ -1,7 +1,7 @@
 import { act as actReact, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
-import { MailMessageActions, MailMessageCheckbox, type MailManagementAction, useMailMessageSelection } from "./MailMessageActions";
+import { forwardMessage, MailDraftActions, MailMessageActions, MailMessageCheckbox, type MailManagementAction, useMailMessageSelection } from "./MailMessageActions";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -17,6 +17,21 @@ function List({ scope, act }: { scope: string; act: (action: MailManagementActio
       onAction={act} archive trash targets={[]} />
   </>;
 }
+
+it("keeps older hosts on the text path and rejects a forward receipt missing a duplicate file", async () => {
+  setLocale("en");
+  const files = [0, 1].map(id => ({ id, selection: "part-" + id, name: "same.txt", size: 8 }));
+  const forward = vi.fn();
+  render(<MailDraftActions files={files} forward={forward} />);
+  const option = screen.getByLabelText("Include attachments (2)");
+  expect(option).toHaveProperty("disabled", true);
+  expect(option.getAttribute("aria-description")).toContain("Save them");
+  fireEvent.click(screen.getByRole("button", { name: "Forward email" }));
+  expect(forward).toHaveBeenCalledExactlyOnceWith(undefined);
+  const invoke = vi.fn().mockResolvedValue({ attachments: [files[0]] });
+  await expect(forwardMessage(invoke, { accountId: "one", id: "original" }, files)).rejects.toThrow("mail_draft_unconfirmed");
+  expect(invoke).toHaveBeenCalledOnce();
+});
 
 it("selects the loaded scope and keeps compact icon actions labelled", () => {
   setLocale("en");

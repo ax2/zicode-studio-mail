@@ -82,12 +82,20 @@ export function memoryMail(): Invoke {
           ...pending.filter(row => row.id !== id || row.folder !== folder || row.epoch !== epoch)]);
         return { revision };
       }
+      case "sampleForward": {
+        const attachments = (r.files as { name: string; text: string }[]).map(file => ({
+          id: crypto.randomUUID(), name: file.name, size: new TextEncoder().encode(file.text).length,
+        }));
+        const draft = { id: crypto.randomUUID(), revision: 1, recipient: "", subject: String(r.subject), body: String(r.body), attachments };
+        drafts.set(account, [draft, ...list]);
+        return structuredClone(draft);
+      }
       case "save": {
         const previous = list.find(item => item.id === r.id);
         if (r.id ? !previous || previous.revision !== r.revision : r.revision !== 0) throw Error("mail_conflict");
         const id = previous?.id ?? crypto.randomUUID();
         const revision = Number(r.revision) + 1;
-        const draft = { id, revision, body: String(r.body), subject: String(r.subject), recipient: String(r.recipient) };
+        const draft = { ...previous, id, revision, body: String(r.body), subject: String(r.subject), recipient: String(r.recipient) };
         drafts.set(account, [draft, ...list.filter(item => item.id !== id)]);
         return { id, revision };
       }
