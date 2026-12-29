@@ -20,6 +20,7 @@ import { type DraftState, DraftSaveCheck, hasDraftChanges, isDraftConflict, Mail
 import { useDraftSave } from "./use-draft-save";
 import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
+import { MailDraftDeleteButton } from "./MailDraftDeleteButton";
 import {MailDelivery} from "./MailDelivery";
 import { DraftRecoveryAutoFocus, useDraftSaveShortcut } from "./use-draft-save-shortcut";
 import { MailDraftList } from "./MailDraftList";
@@ -693,7 +694,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
     {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
-    {savedDraftReady&&!conflict&&<button className="ui-button" type="button" onClick={deleteDraft}>{t("Delete draft")}</button>}</fieldset>}
+    {savedDraftReady && !conflict && <MailDraftDeleteButton drafts={drafts} edit={edit} onDelete={deleteDraft} />}</fieldset>}
     </div>
     </DraftRecoveryAutoFocus.Provider>
     </div>
