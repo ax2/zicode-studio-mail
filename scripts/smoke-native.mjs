@@ -113,6 +113,10 @@ try {
   await session(async call => {
     const drafts = async account => (await call({ kind: "drafts", account })).data;
     const gmail = await drafts("demo-g");
+    const retained = gmail.filter(row => row.subject === "Window B");
+    assert.equal(retained.length, 1);
+    assert.deepEqual(retained[0].attachments.map(file => file.name), ["review.txt"]);
+    console.log("Verified attachment deletion warning, cancellation and the surviving duplicate after restart");
     const rows = gmail.filter(row => row.subject === "Keyboard draft");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].recipient, "editor@example.test");

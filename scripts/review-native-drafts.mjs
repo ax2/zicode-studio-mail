@@ -18,8 +18,10 @@ export async function reviewDrafts(server, call, directory, deliver) {
     setLocale("en");
     let writes = 0;
     let loseReceipt = false;
+    const deletions = [];
     const local = async request => {
       if (request.kind === "save") writes++;
+      if (request.kind === "delete") deletions.push(request);
       const result = await call(request);
       if (result.error) throw Error(result.error);
       if (request.kind === "save" && loseReceipt) {
@@ -210,6 +212,41 @@ export async function reviewDrafts(server, call, directory, deliver) {
     await waitFor(() => assert.equal(canLeave(), true));
     assert.equal(writes, start + 3);
     assert.equal(submissions.length, 2);
+
+    // Distinguish a second copy of Window B by filename, then verify the
+    // warning and the exact SQLite row affected by a confirmed deletion.
+    const target = await local({ kind: "save", account, revision: 0, subject: original.subject,
+      recipient: original.recipient, body: original.body });
+    const files = new DatabaseSync(join(directory, "fixture.sqlite3"));
+    try {
+      const insert = files.prepare("INSERT INTO draft_attachments VALUES ('dev', ?, ?, ?, 'extra.txt', ?)");
+      for (const id of ["left", "right"]) insert.run(account, target.id, id, Buffer.from("sample"));
+    } finally { files.close(); }
+    await click("Reload drafts");
+    const number = target.id < original.id ? "Draft 1 of 2" : "Draft 2 of 2";
+    const row = "Window B · " + number;
+    await screen.findByRole("button", { name: row, description: /2 attachments/ });
+    input("Search local drafts", "extra.txt");
+    await click(row);
+    const warning = "Also deletes 2 attachments.";
+    await screen.findByRole("button", { name: "Delete draft", description: warning });
+    const prompts = [];
+    window.confirm = message => {
+      prompts.push(message);
+      return prompts.length === 2;
+    };
+    await click("Delete draft");
+    await waitFor(() => assert(!screen.getByRole("button", { name: "Delete draft" }).matches(":disabled")));
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].includes(number) && prompts[0].includes(warning));
+    assert.ok(!prompts[0].includes("extra.txt") && !prompts[0].includes(target.id));
+    assert.deepEqual(deletions, []);
+    assert.equal((await savedDrafts()).find(item => item.id === target.id).attachments.length, 2);
+    await click("Delete draft");
+    await screen.findByText("No matching drafts.");
+    assert.deepEqual(prompts, [prompts[0], prompts[0]]);
+    assert.deepEqual(deletions, [{ kind: "delete", account, id: target.id, revision: target.revision }]);
+    assert.deepEqual((await savedDrafts()).find(item => item.id === original.id), original);
   } finally {
     app?.destroy();
     await restore();
