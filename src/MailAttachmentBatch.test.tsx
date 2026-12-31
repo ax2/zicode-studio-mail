@@ -286,6 +286,8 @@ it.each([
   { batchId: "", rows: [{ fileName: "file.txt", conflict: false }] },
   { batchId: "invalid", rows: [] },
   { batchId: "invalid", rows: [{ fileName: "  ", conflict: false }] },
+  { batchId: "invalid", rows: [{ fileName: "C:\\private\\file.txt", conflict: false }] },
+  { batchId: "invalid", rows: [{ fileName: "/private/file.txt", conflict: false }] },
   { batchId: "invalid", rows: [{ fileName: "file.txt", conflict: "false" }] },
 ])("keeps the queue and rejects a malformed filename preview (%j)", async plan => {
   setLocale("en");

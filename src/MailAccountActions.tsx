@@ -5,9 +5,10 @@ import type { MailAccount } from "./MailAccountManagement";
 import type { AccountAction } from "./mail-account-lifecycle";
 import { MailAccountImagePreference } from "./MailAccountImagePreference";
 
-export function MailAccountActions({ account, provider, busy, canDisconnect, onAction, onRemoved }: {
+export function MailAccountActions({ account, provider, workspaceActive, busy, canDisconnect, onAction, onRemoved }: {
   account: MailAccount;
   provider: string;
+  workspaceActive: boolean;
   busy: boolean;
   canDisconnect: boolean;
   onAction: (account: MailAccount, action: AccountAction) => Promise<boolean>;
@@ -100,7 +101,7 @@ export function MailAccountActions({ account, provider, busy, canDisconnect, onA
         </button>
       </div>
       {(account.provider === "gmail" || account.provider === "alibaba") &&
-        <MailAccountImagePreference account={account} busy={busy}
+        <MailAccountImagePreference account={account} workspaceActive={workspaceActive} busy={busy}
           change={enabled => { void onAction(account, { kind: "setRemoteImages", enabled }); }} />}
       {name !== null && <form id={nameForm} onSubmit={event => {
         event.preventDefault();

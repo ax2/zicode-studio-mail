@@ -1,8 +1,8 @@
 {
   "format": 1,
   "id": "@zicode/studio-sdk",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "contract": "1.0.0",
-  "revision": "13abbfd6faa4e8bb4c32a16cebc2c27ddd864049",
-  "sha256": "84e508f5cd477a1f75a6e1823220e99a37f4397f4ebcd1934e3562c2bb7e1435"
+  "revision": "b37d505f5acc39862a76d8294a37eeadc9572359",
+  "sha256": "ad638846b21b42d6cf1904bf2bb51275e406eb12be952ba2edd4c50777c5ecd6"
 }

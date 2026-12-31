@@ -3,8 +3,9 @@ import { t } from "@zicode/studio-sdk";
 import type { MailAccount } from "./MailAccountManagement";
 import { MailImageBlockNotice } from "./MailImageBlockNotice";
 
-export function MailAccountImagePreference({ account, busy, change }: {
+export function MailAccountImagePreference({ account, workspaceActive, busy, change }: {
   account: MailAccount;
+  workspaceActive: boolean;
   busy: boolean;
   change: (enabled: boolean) => void;
 }) {
@@ -18,6 +19,10 @@ export function MailAccountImagePreference({ account, busy, change }: {
     change(enabled);
   }
   useLayoutEffect(() => {
+    if (!workspaceActive) {
+      trigger.current = null;
+      return;
+    }
     const panel = controls.current;
     const source = trigger.current;
     if (!source || !panel || busy || account.imageBlock === "saving") return;

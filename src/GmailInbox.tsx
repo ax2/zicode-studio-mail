@@ -1,3 +1,4 @@
+import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
@@ -15,7 +16,7 @@ import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessage
 import { useMailListFilters } from "./use-mail-list-filters";
 import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
-import { MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
+import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
@@ -117,6 +118,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     disabled: grant.modify !== true,
     archive: label === "INBOX",
     trash: label !== "TRASH",
+    trashReason: !grant.modify ? t("Authorize mail management") : undefined,
     targets: (label === "INBOX" || labels.some(item => item.id === label && item.type === "user"))
       ? labels.filter(item => item.type === "user" && item.id !== label) : [],
   };
@@ -491,9 +493,10 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       setCachedLabelsFailed(false);
     });
   }
-  function refreshLabels() {
-    void run("labels", async isCurrent => {
-      const items = await invoke<Label[]>({ kind: "labels", accountId: id });
+  function refreshLabels(revision?: string, change?: FolderChange) {
+    return run("labels", async isCurrent => {
+      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change)
+        : await invoke<Label[]>({ kind: "labels", accountId: id });
       if (!isCurrent()) return;
       setLabels(items);
       setCachedLabelsFailed(false);
@@ -592,7 +595,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       };
     void run("manage", active => reconcileMailMutation(
       ids,
-      () => invoke<MailManagementReceipt | null>({ ...write, accountId: id }),
+      batch => invoke<MailManagementReceipt | null>({ ...write, ids: batch, accountId: id }),
       () => readManagedPage("list"),
       () => readManagedPage("cachedPage"),
       () => active() && activeLabel.current === label,
@@ -709,7 +712,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === label) refreshFolderNow(); });
         }} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy) && busy !== "background-sync"} unreadCount={loadedUnreadCount(page?.items)}>
-          <button className="ui-button" type="button" disabled={!grant.read} data-keep-function-area-open onClick={refreshLabels}>{t("Refresh Gmail labels")}</button>
+          <MailFolderEditor gmail rows={labels} sample={isolated} save={refreshLabels} />
+          <button className="ui-button" type="button" disabled={!grant.read && !isolated} data-keep-function-area-open onClick={() => void refreshLabels()}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
             <button className="ui-button" type="button" data-keep-function-area-open onClick={retryCachedLabels}>{t("Retry saved Gmail labels")}</button>
@@ -717,7 +721,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         </MailboxDirectory>}
         messages={openReader => <>
           {page?<>
-            {list.controls}
+            {list.controls(managementSelection.selectAll)}
             <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
             <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={m.id}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />
@@ -739,6 +743,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
              <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
             {body?<>
               <MailAttachments key={message.id} items={body.attachments} invoke={attachmentInvoke} message={{accountId:id,id:message.id}} messageTitle={message.subject}
+                origin={{ address, directory: label === "INBOX" ? label : labels.find(item => item.id === label)?.name, sender: message.from }}
                 canDownload={!disconnected && grant.read === true} stale={attachmentsNeedRefresh}
                 onReauthorize={() => onGrantLost("connection")} onStale={() => {
                   if (activeBody.current === body) setStaleAttachments(previous => new Set(previous).add(message.id));
@@ -754,8 +759,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
               <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
             </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
             {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
-             {onReply && <MailDraftActions disabled={draftBusy} forward={() => {
-               void run("forward", active => onReply(id, () => invoke<Draft>({kind:"forwardDraft",accountId:id,id:message.id}), active), () => {});
+             {onReply && <MailDraftActions key={JSON.stringify([id, message.id, body?.attachments, attachmentsNeedRefresh])}
+               files={attachmentsNeedRefresh ? undefined : body?.attachments} disabled={draftBusy} forward={files => {
+               void run("forward", active => onReply(id, () => forwardMessage(invoke, { accountId: id, id: message.id }, files), active), () => {});
              }}>
                <MailDraftActionButton action="reply" disabled={draftBusy} onClick={()=>{
                  setReplyRefresh(false);

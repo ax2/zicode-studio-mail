@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { reviewSampleDrafts } from "./review-sample-drafts.mjs";
 import { reviewSampleRead } from "./review-sample-read.mjs";
 import { reviewDrafts } from "./review-native-drafts.mjs";
+import { reviewNativeStars } from "./review-native-stars.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,8 +38,41 @@ const archive = { ...inbox, folder: "Archive" };
 const views = (account, action = { kind: "list" }) => ({ kind: "searchViews", account, action });
 const filters = { sender: "Lin", folder: "Archive", start: "2026-12-21", end: "2026-12-21" };
 const saveView = { kind: "save", name: "归档", filters };
+const reports = new Map([
+  ["demo-a", { ...filters, sender: "Lin" }],
+  ["demo-g", { ...filters, sender: "Kim", folder: "INBOX" }],
+]);
+
+async function checkViewRecovery(call, server) {
+  const { requestViews } = await server.ssrLoadModule("/src/mail-view-changes.ts");
+  for (const [account, filters] of reports) {
+    const submitted = { kind: "save", name: "Reports", filters };
+    const requests = [];
+    const local = async request => {
+      requests.push(request);
+      const result = await call(request);
+      assert.equal(result.error, undefined);
+      // Lose the receipt after SQLite commits. Gmail also loses the first read.
+      if (request.action.kind === "save" || (account === "demo-g" && requests.length === 2)) {
+        throw Error("mail_storage");
+      }
+      return result.data;
+    };
+    const previous = { views: [] };
+    let outcome = await requestViews(local, account, previous, submitted, () => true);
+    const expected = [views(account, submitted), views(account)];
+    if (account === "demo-g") {
+      assert.equal(outcome.problem, "unconfirmed");
+      outcome = await requestViews(local, account, previous, outcome.submitted, () => true, true);
+      expected.push(views(account));
+    }
+    assert.deepEqual(requests, expected);
+    assert.equal(outcome.recovered, true);
+    assert.deepEqual(outcome.result.views, [{ id: outcome.result.selected, name: "Reports", filters }]);
+  }
+}
 try {
-  let saved, cancellation, viewId;
+  let saved, cancellation, viewId, deletedId;
   await session(async call => {
     assert.equal(await call(draft, "https://example.invalid"), 403);
     assert.equal((await call({ kind: "accounts" })).data.length, 2);
@@ -107,11 +141,45 @@ try {
     assert.deepEqual(pending.find(row => row.folder === "Archive"),
       { id: "1", folder: "Archive", epoch: 1, starred: false, revision: cancellation.revision });
     console.log("Verified offline stars across accounts, folders and restarts, including pending removal");
-    await reviewDrafts(server, call, directory);
+    deletedId = await reviewDrafts(server, call, directory);
+    await checkViewRecovery(call, server);
+  });
+  await session(async call => {
+    for (const [account, filters] of reports) {
+      const rows = (await call(views(account))).data.views;
+      assert.deepEqual(rows.map(({ name, filters }) => ({ name, filters })), [{ name: "Reports", filters }]);
+    }
+    console.log("Verified one saved view per account after lost receipts, read-only retry and restart");
+    const drafts = async account => (await call({ kind: "drafts", account })).data;
+    const gmail = await drafts("demo-g");
+    assert.ok(deletedId && !gmail.some(row => row.id === deletedId));
+    const copies = gmail.filter(row => row.subject === "Edited before deletion");
+    assert.equal(copies.length, 1);
+    assert.equal(copies[0].body, "Later edits after");
+    assert.equal(copies[0].revision, 1);
+    assert.deepEqual(copies[0].attachments, []);
+    console.log("Verified read-only deletion checks and a text-only copy after restart");
+    const retained = gmail.filter(row => row.subject === "Window B");
+    assert.equal(retained.length, 1);
+    assert.deepEqual(retained[0].attachments.map(file => file.name), ["review.txt"]);
+    console.log("Verified attachment deletion warning, cancellation and the surviving duplicate after restart");
+    const rows = gmail.filter(row => row.subject === "Keyboard draft");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].recipient, "editor@example.test");
+    assert.equal(rows[0].revision, 2);
+    assert.equal(rows[0].body, "保存在本机的第二版");
+    assert.deepEqual(await drafts("demo-a"), []);
+    const recovered = gmail.filter(row => row.subject === "Lost receipt");
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered[0].revision, 3);
+    assert.equal(recovered[0].body, "Third version");
+    console.log("Verified lost create and update responses, read-only checks and a single third revision after restart");
+    console.log("Verified Ctrl+S and Meta+S, repeated keys, unsaved warning, account isolation and SQLite restart");
   });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
   await reviewSampleDrafts(session);
   await reviewSampleRead(session);
+  await reviewNativeStars(session);
 } finally {
   rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 }

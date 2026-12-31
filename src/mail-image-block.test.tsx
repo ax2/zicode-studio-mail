@@ -236,3 +236,39 @@ it("does not steal focus during delayed readback", async () => {
     expect(button(retry)).toBeTruthy();
   } finally { local.dispose(); }
 });
+
+it.each([
+  { saved: true, resumed: false },
+  { saved: false, resumed: false },
+  { saved: false, resumed: true },
+])("discards the previous focus target after deactivation (saved: $saved, resumed: $resumed)", async ({ saved, resumed }) => {
+  let finish!: (result: unknown) => void;
+  const local = await setup("gmail", true, null, new Promise(resolve => { finish = resolve; }));
+  try {
+    const [box] = await local.settings();
+    box.focus();
+    await act(async () => { fireEvent.click(box); });
+    expect(local.calls()).toEqual(["fetchRemoteImages", "setRemoteImages", "accounts"]);
+    local.view.rerender(<Mail {...local.props} workspaceActive={false} />);
+    if (resumed) local.view.rerender(<Mail {...local.props} workspaceActive />);
+    const outside = local.props.navigationTarget;
+    outside.tabIndex = -1;
+    outside.focus();
+    outside.blur();
+    expect(document.activeElement === document.body).toBe(true);
+    await act(async () => { finish([saved ? blocked : owner, other]); });
+    expect(document.activeElement === document.body).toBe(true);
+    if (!resumed) local.view.rerender(<Mail {...local.props} workspaceActive />);
+    await reconnect();
+    expect(box.checked).toBe(false);
+    expect(local.calls()).toEqual(["fetchRemoteImages", "setRemoteImages", "accounts"]);
+    if (saved) {
+      expect(screen.queryByText(warning)).toBeNull();
+    } else {
+      button(retry).focus();
+      await click(retry);
+      expect(document.activeElement).toBe(box);
+      expect(screen.queryByText(warning)).toBeNull();
+    }
+  } finally { local.dispose(); }
+});

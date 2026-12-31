@@ -19,9 +19,22 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SampleFile {
+    name: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    SampleForward {
+        account: String,
+        subject: String,
+        body: String,
+        files: Vec<SampleFile>,
+    },
     SampleRead {
         account: String,
         action: demo_read::Action,
@@ -243,6 +256,48 @@ fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
                 return Err("mail_duplicate".into());
             }
             Ok(json!({"id":id}))
+        }
+        Request::SampleForward {
+            account,
+            subject,
+            body,
+            files,
+        } => {
+            if files.is_empty()
+                || files.len() > 2
+                || files.iter().any(|file| {
+                    file.name.is_empty() || file.name.len() > 255 || file.text.len() > 4096
+                })
+            {
+                return Err("mail_invalid".into());
+            }
+            let tx = db.transaction().map_err(|_| "mail_storage")?;
+            let mut saved = drafts::operate(
+                &tx,
+                scope,
+                Request::Save {
+                    account: account.clone(),
+                    id: None,
+                    revision: 0,
+                    recipient: String::new(),
+                    subject,
+                    body,
+                },
+            )?;
+            let draft = saved["id"].as_str().ok_or("mail_storage")?;
+            let mut attachments = Vec::new();
+            for file in files {
+                let id = Uuid::new_v4().to_string();
+                tx.execute(
+                    "INSERT INTO draft_attachments VALUES (?, ?, ?, ?, ?, ?)",
+                    params![scope, account, draft, id, file.name, file.text.as_bytes()],
+                )
+                .map_err(|_| "mail_storage")?;
+                attachments.push(json!({"id": id, "name": file.name, "size": file.text.len()}));
+            }
+            tx.commit().map_err(|_| "mail_storage")?;
+            saved["attachments"] = json!(attachments);
+            Ok(saved)
         }
         Request::Drafts { .. } | Request::Save { .. } | Request::Delete { .. } => {
             drafts::operate(&db, scope, req)
