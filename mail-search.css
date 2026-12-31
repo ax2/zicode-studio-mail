@@ -49,6 +49,7 @@
   margin-block-start: var(--space-1);
 }
 
+.mail-search-error,
 .mail-date-error {
   display: flex;
   flex-wrap: wrap;
@@ -57,6 +58,7 @@
   margin-block-start: var(--space-1);
 }
 
+.mail-search-error [role="alert"],
 .mail-search-views [role="alert"] {
   color: var(--warning);
 }

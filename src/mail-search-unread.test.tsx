@@ -40,8 +40,10 @@ function search(invoke: Invoke, provider?: Invoke, all = true) {
 }
 
 it("combines known unread and file flags locally without changing the page cursor or search request", async () => {
-  const invoke = vi.fn(async (request: Record<string, unknown>) => request.offset === 40
-    ? { items: [page[2], page[3]], more: false } : { items: page, more: true });
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    if (request.account === "g") return { items: [page[0]], more: false };
+    return request.offset === 40 ? { items: [page[2], page[3]], more: false } : { items: page, more: true };
+  });
   search(invoke as Invoke);
   const toggle = await screen.findByRole("checkbox", { name: unread });
   toggle.focus();

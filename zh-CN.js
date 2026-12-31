@@ -120,6 +120,7 @@ export default {
   "Offline. Showing mail saved on this device.": "当前离线，显示本机已保存的邮件。",
   "Choose a search result to read.": "选择一条搜索结果阅读。",
   "Retry search": "重试搜索",
+  "Could not verify these search results. Try again.": "无法核对搜索结果，请重试。",
   "Starred across folders": "全部文件夹的星标邮件",
   "Unsynced stars": "未同步星标",
   "Star message": "添加星标",
