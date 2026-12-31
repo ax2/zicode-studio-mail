@@ -22,8 +22,8 @@ function validDraft(draft: Draft) {
 export const unconfirmedDraft = "Could not confirm the new draft. Save any current edits, then reload drafts in the original message’s account before trying again.";
 
 // Reply and forward create a full new draft. A partial receipt can follow a successful write.
-export function checkNewDraft(draft: Draft, existing: Draft[]) {
-  if (!validRows([draft], validDraft) || existing.some(row => row.id === draft.id)) {
+export function checkNewDraft(draft: Draft, existing: Draft[], account: string) {
+  if (!validDraftList([draft], account) || existing.some(row => row.id === draft.id)) {
     throw Error("mail_draft_unconfirmed");
   }
 }

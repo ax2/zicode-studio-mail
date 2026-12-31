@@ -184,7 +184,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     applyAccount(id,rows,id === account ? draftId : undefined);
   }
   function openReply(draft: Draft, sender = account, rows?: Draft[]) {
-    checkNewDraft(draft, rows ?? drafts);
+    checkNewDraft(draft, rows ?? drafts, sender);
     if (rows) applyAccount(sender, rows);
     setDrafts([draft, ...(rows ?? drafts)]);
     const signature = draft.body === "" ? initialSignature(accounts.find(row => row.id === sender), "reply") : "";

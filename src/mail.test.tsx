@@ -897,12 +897,14 @@ it("does not create a reply after the search source changes during confirmation"
   expect(gmail.queryByRole("button", { name: "Reply to email" })).toBeNull();
 });
 
-it("rejects an incomplete new draft before switching to the search result’s account", async () => {
+it.each([
+  { body: undefined }, { account: "current" }, { accountId: "current" }, { accountId: "source", account: "current" },
+])("rejects an invalid reply before switching to the search result’s account (%#)", async invalid => {
   const { transport, confirm, reply } = setupCachedReply();
   const read = await showCachedAlibabaMessage();
   const backend = transport.getMockImplementation();
   transport.mockImplementation(request => request.kind === "replyDraft"
-    ? Promise.resolve({ ...reply, body: undefined } as unknown as typeof reply) : backend!(request));
+    ? Promise.resolve({ ...reply, ...invalid } as unknown as typeof reply) : backend!(request));
   const subject = screen.getByLabelText<HTMLInputElement>("Mail subject");
   fireEvent.change(subject, { target: { value: "Local text to keep" } });
   confirm.mockReturnValue(true);
@@ -923,7 +925,8 @@ it("reports a stale cached source next to the reply action and permits retry", a
   expect((await read.findByRole("alert")).textContent).toBe("This cached message is unavailable. Search again before replying.");
   expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("current");
 
-  transport.mockImplementation(request => request.kind === "replyDraft" ? Promise.resolve(reply) : backend?.(request) ?? Promise.reject(Error("Missing fixture")));
+  transport.mockImplementation(request => request.kind === "replyDraft"
+    ? Promise.resolve({ ...reply, account: "source", accountId: "source" }) : backend?.(request) ?? Promise.reject(Error("Missing fixture")));
   fireEvent.click(read.getByRole("button", { name: "Reply to email" }));
   await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("source"));
   expect(transport.mock.calls.filter(([r]) => r.kind === "replyDraft")).toHaveLength(2);
