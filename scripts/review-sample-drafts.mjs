@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { reviewMixedAttachments } from "./review-sample-draft-file.mjs";
 
 // Exercise the same offline adapters that the dev entry point connects to SQLite.
-export async function reviewSampleDrafts(session) {
+export async function reviewSampleDrafts(session, directory) {
   const expected = new Map();
   await session(async (call, server) => {
     const { provider } = await server.ssrLoadModule("/dev/fixtures.ts");
@@ -50,6 +51,7 @@ export async function reviewSampleDrafts(session) {
       const matches = drafts.filter(row => expected.has(row.id));
       assert.equal(matches.length, 3);
       for (const row of matches) assert.deepEqual({ account, draft: row }, expected.get(row.id));
+      await reviewMixedAttachments(call, directory, account, matches.find(row => row.attachments.length));
     }
   });
   console.log("Verified offline sample replies and quoted forwards, edits, account isolation and restart");

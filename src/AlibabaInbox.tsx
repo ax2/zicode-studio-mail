@@ -1,4 +1,5 @@
-import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
+import { MailFolderEditor } from "./MailFolderEditor";
+import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
@@ -244,6 +245,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       apply(value);
       return true;
     } catch (error) {
+      if (error instanceof UnconfirmedFolderChange) return false;
       if (isCurrent()) {
         if (readError) {
           const code = mailErrorCode(error);
@@ -362,7 +364,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   }
   function refreshFolders(revision?: string, change?: FolderChange) {
     return run(async isCurrent => {
-      const items = revision && change ? await changeFolder<Folder>(invoke, id, revision, change)
+      const items = revision && change ? await changeFolder<Folder>(invoke, id, revision, change, folders)
         : await req<Folder[]>("folders");
       if (!isCurrent()) return;
       applySavedFolders(items);
@@ -461,7 +463,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   useSearchReadChange((ref, unread) => {
     if (ref.accountId !== id || !("uid" in ref) || (ref.folder ?? "INBOX") !== folder) return;
     applyReadState(ref.uidValidity, [ref.uid], unread);
-  });
+  }, !busy && page ? { account: id, provider: "alibaba", folder, epoch: page.uidValidity, items: page.messages } : null);
   function manage(action: MailManagementAction, uids: number[]) {
     if (!page || !canReadFromServer || lock.current) return;
     autoRead.cancel();
@@ -550,7 +552,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === folder) refreshFolderNow(); });
         }} keepCurrent disabled={busy && activity !== "background-sync"} unreadCount={loadedUnreadCount(page?.messages)}>
-          <MailFolderEditor rows={folders} sample={isolated} save={refreshFolders} />
+          <MailFolderEditor rows={folders} sample={isolated} refreshAvailable={Boolean(isolated || canReadFromServer)} save={refreshFolders} />
           <button className="ui-button" type="button" disabled={!canReadFromServer && !isolated} data-keep-function-area-open onClick={() => void refreshFolders()}>{t("Refresh folder list")}</button>
           {savedFoldersState === "failed" && <>
             <p role="status">{t("Could not read saved IMAP folders.")}</p>

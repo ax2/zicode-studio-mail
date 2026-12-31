@@ -1,5 +1,6 @@
 //! Local-only debug host. No credential store, network client, or Studio profile.
 mod accounts;
+mod demo_draft_attachment;
 mod demo_read;
 mod demo_search_views;
 mod demo_stars;
@@ -29,6 +30,12 @@ pub(crate) struct SampleFile {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
     Accounts,
+    SampleDraftAttachment {
+        account: String,
+        id: String,
+        revision: i64,
+        action: String,
+    },
     SampleForward {
         account: String,
         subject: String,
@@ -154,6 +161,12 @@ fn open_mail(file: &Path) -> Result<Connection, String> {
 fn operate(file: &Path, scope: &str, req: Request) -> Result<Value, String> {
     let mut db = open_mail(file)?;
     match req {
+        Request::SampleDraftAttachment {
+            account,
+            id,
+            revision,
+            action,
+        } => demo_draft_attachment::change(&mut db, scope, &account, &id, revision, &action),
         Request::SampleRead { account, action } => {
             demo_read::operate(&mut db, scope, &account, action)
         }

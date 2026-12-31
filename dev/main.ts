@@ -5,6 +5,7 @@ import { provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
 import { previewSampleText } from "./sample-attachments";
 import { sampleReadControl } from "./sample-read-actions";
+import { sampleDraftControl } from "./sample-draft-actions";
 
 const studio = await loadStudioSettings();
 if (studio.theme) {
@@ -33,7 +34,10 @@ const local: Invoke = native ? async request => {
 } : memoryMail();
 
 const app = setupMailApp(withSamples(local), provider(false, local), provider(true, local),
-  undefined, undefined, undefined, { isolated: true, previewSampleText, sampleRead: sampleReadControl(local, zh) });
+  undefined, undefined, undefined, {
+    isolated: true, previewSampleText, sampleRead: sampleReadControl(local, zh),
+    sampleDraftFile: sampleDraftControl(local, zh),
+  });
 app.renderNavigation(document.getElementById("directory")!);
 app.renderContent(document.getElementById("app")!);
 import.meta.hot?.dispose(() => app.destroy());

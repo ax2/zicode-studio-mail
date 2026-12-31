@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { reviewSampleDrafts } from "./review-sample-drafts.mjs";
+import { reviewSampleDraftFile } from "./review-sample-draft-file.mjs";
 import { reviewSampleRead } from "./review-sample-read.mjs";
 import { reviewDrafts } from "./review-native-drafts.mjs";
 import { reviewNativeStars } from "./review-native-stars.mjs";
@@ -177,7 +178,8 @@ try {
     console.log("Verified Ctrl+S and Meta+S, repeated keys, unsaved warning, account isolation and SQLite restart");
   });
   console.log("Verified isolated SQLite drafts, restart, conflict, preferences and offline restrictions");
-  await reviewSampleDrafts(session);
+  await reviewSampleDrafts(session, directory);
+  await reviewSampleDraftFile(session, directory);
   await reviewSampleRead(session);
   await reviewNativeStars(session);
 } finally {

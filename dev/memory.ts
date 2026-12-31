@@ -3,6 +3,7 @@ import type { MailAccount } from "../src/MailAccountManagement";
 import type { SavedView, ViewAction } from "../src/mail-view-changes";
 import { accounts, type PendingStar } from "./fixtures";
 import { memoryReadFlags } from "./sample-read";
+import { updateSampleFile } from "./sample-draft-file";
 
 function editViews(views: SavedView[], action: ViewAction) {
   let selected: string | null = null;
@@ -82,6 +83,7 @@ export function memoryMail(): Invoke {
           ...pending.filter(row => row.id !== id || row.folder !== folder || row.epoch !== epoch)]);
         return { revision };
       }
+      case "sampleDraftAttachment": return updateSampleFile(list, r);
       case "sampleForward": {
         const attachments = (r.files as { name: string; text: string }[]).map(file => ({
           id: crypto.randomUUID(), name: file.name, size: new TextEncoder().encode(file.text).length,
