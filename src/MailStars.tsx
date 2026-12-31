@@ -108,8 +108,8 @@ export function MailStars({ local, gmail, alibaba, accounts, children }: Options
   </StarRefresh.Provider>;
 }
 
-export function MailStar({ message, starred = false, subject }: {
-  message: MessageRef; starred?: boolean; subject: string;
+export function MailStar({ message, starred = false, subject, disabled }: {
+  message: MessageRef; starred?: boolean; subject: string; disabled?: boolean;
 }) {
   const store = useContext(Context);
   const load = store?.load;
@@ -130,7 +130,7 @@ export function MailStar({ message, starred = false, subject }: {
   const label = t(state.starred ? "Remove star" : "Star message");
   return <span className="mail-star-control">
     <button type="button" className="ui-button ui-button--ghost mail-star" aria-label={label}
-      aria-description={subject} title={label} aria-pressed={state.starred} ref={toggle} disabled={!ready || state.busy || unverified}
+      aria-description={subject} title={label} aria-pressed={state.starred} ref={toggle} disabled={disabled || !ready || state.busy || unverified}
       onClick={() => store.change(message, state, "toggle")}>
       <span aria-hidden="true">{state.starred ? "★" : "☆"}</span>
     </button>
@@ -142,11 +142,11 @@ export function MailStar({ message, starred = false, subject }: {
       <small role="alert">{t("Could not verify the local star.")}</small>
       <button type="button" className="ui-button ui-button--sm" aria-description={subject}
         onFocus={() => { checking.current = true; }} onBlur={() => { checking.current = false; }}
-        disabled={!ready} aria-disabled={state.busy} onClick={() => store.change(message, state, "check")}>
+        disabled={disabled || !ready} aria-disabled={state.busy} onClick={() => store.change(message, state, "check")}>
         {t("Check local star")}
       </button>
     </>}
-    {state.revision && !state.busy && <button type="button" className="ui-button ui-button--sm mail-star-retry" disabled={!ready}
+    {state.revision && !state.busy && <button type="button" className="ui-button ui-button--sm mail-star-retry" disabled={disabled || !ready}
       onClick={() => store.change(message, state, "retry")}>{t("Star not synced · Retry")}</button>}
   </span>;
 }

@@ -416,3 +416,20 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
     </div>
   );
 }
+
+// Keep local retry and navigation usable while the list refresh owns provider actions.
+export function MailInboxReader({ header, refreshing, retry, children }: {
+  header: ReactNode;
+  refreshing: boolean;
+  retry?: () => void;
+  children: ReactNode;
+}) {
+  return <article aria-label={t("Selected message")}>
+    {header}
+    {retry && <>
+      <p role="alert">{t("Could not access local mail data.")}</p>
+      <button className="ui-button" type="button" onClick={retry}>{t("Try again")}</button>
+    </>}
+    <fieldset className="mail-reader-content" disabled={refreshing}>{children}</fieldset>
+  </article>;
+}

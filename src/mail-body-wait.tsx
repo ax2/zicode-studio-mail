@@ -42,5 +42,5 @@ export function useMailBodyWait(invoke: Invoke, account: string) {
     </button>
   </legend>;
 
-  return { read, notice };
+  return { read, notice, cancel: () => active.current?.cancel() };
 }
