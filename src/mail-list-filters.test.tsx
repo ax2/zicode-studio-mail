@@ -96,9 +96,11 @@ it("keeps the full cached search page and cursor intact when viewing only attach
     ...accounts[index], account: accounts[index].id, id: "7", subject: "Receipt", sender: "Lin",
     folder, epoch: folder ? 9 : null, hasAttachment,
   });
-  const invoke = vi.fn(async (request: Record<string, unknown>) => request.offset === 40
-    ? { items: [hit(1, "Sent", false)], more: false }
-    : { items: [hit(0, null, true), hit(1, "INBOX"), hit(1, "Archive", true)], more: true });
+  const invoke = vi.fn(async (request: Record<string, unknown>) => {
+    const items = request.offset === 40 ? [hit(1, "Sent", false)]
+      : [hit(0, null, true), hit(1, "INBOX"), hit(1, "Archive", true)];
+    return { items: items.filter(row => !request.account || row.account === request.account), more: request.offset !== 40 };
+  });
   render(<CachedMailSearch accounts={accounts} current="g" observedReadAccess={new Map()} invoke={invoke as Invoke} />);
   const scope = screen.getByLabelText("Search scope");
   const input = screen.getByLabelText("Search cached mail");
@@ -127,6 +129,7 @@ it("keeps the full cached search page and cursor intact when viewing only attach
   fireEvent.click(button("Search"));
   expect(await screen.findByRole("checkbox", { name: results })).toHaveProperty("checked", false);
   expect(input).toHaveProperty("value", "Receipt");
+  expect(screen.queryByRole("button", { name: /Receipt.*writer/ })).toBeNull();
   expect(invoke).toHaveBeenLastCalledWith({ kind: "search", account: "a", query: "Receipt", offset: 0 });
 });
 

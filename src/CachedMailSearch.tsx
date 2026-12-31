@@ -1,5 +1,6 @@
 import { MailStar } from "./MailStars";
 import { MailSearchRefresh } from "./MailSearchRefresh";
+import { captureSearchPosition, MailSearchFailure, type SearchFailure } from "./MailSearchFailure";
 import { emptyFilters, MailSearchViews, type SearchFilters } from "./MailSearchViews";
 import { MailReadStatus } from "./MailMessageHeader";
 import { SearchReadAction } from "./SearchReadAction";
@@ -20,6 +21,10 @@ import type { SearchTargets } from "./MailListActions";
 import { useMailListFilters } from "./use-mail-list-filters";
 import { useSearchResultFocus } from "./use-search-result-focus";
 import { searchBodyAccess, type SearchMailBody } from "./mail-search-body";
+import {
+  hasSearchOwner, InvalidSearchPage, searchPage,
+  type SearchAccount as Account, type SearchHit as Hit, type SearchPage as Page,
+} from "./mail-search-page";
 import { useRefreshMailStars } from "./mail-star-snapshots";
 import type { Invoke } from "./index";
 
@@ -32,10 +37,7 @@ function subscribeConnectionChange(update: () => void) {
   };
 }
 
-type Account = { id: string; address: string; provider: string };
 type Folder = { id: string; name: string };
-type Hit = { starred?: boolean; folder?: string | null; account: string; address: string; provider: string; id: string; epoch: number | null; subject: string; sender: string; hasAttachment?: boolean; unread?: boolean };
-type Page = { items: Hit[]; more: boolean };
 type Reading = { hit: Hit; refreshing?: boolean } & (
   { status: "loading" } | { status: "missing"; error?: string } |
   { status: "failed"; error: string } | { status: "ready"; body: SearchMailBody }
@@ -119,7 +121,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   useLayoutEffect(() => () => onReadingChange?.(false), [onReadingChange]);
   const [attachmentRefresh, setAttachmentRefresh] = useState<{ error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<SearchFailure | null>(null);
   const [failedRefresh, setFailedRefresh] = useState<number | null>(null);
   const searchGeneration = useRef(0);
   const readingRequest = useRef<ReadingRequest | null>(null);
@@ -191,7 +193,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     receipts.current = null;
     requestedOffset.current = displayedOffset.current;
     setBusy(false);
-    setError(failedRefresh !== null);
+    setError(failedRefresh !== null ? { unverified: false } : null);
   }, [failedRefresh]);
   useLayoutEffect(() => {
     if (!active) abandonRefresh();
@@ -232,7 +234,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     setBusy(false);
     setPage(null);
     closeReading();
-    setError(false);
+    setError(null);
     setFailedRefresh(null);
   }, [closeReading, focusOnRemoval, resetListFilters]);
   const readDirectory = useCallback(async () => {
@@ -276,11 +278,15 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     setDirectoryLoading(false);
     setScope(next);
   }, [clear]);
+  const availableAccounts = useRef(accounts);
   useLayoutEffect(() => {
+    availableAccounts.current = accounts;
     if (scope && !accounts.some(account => account.id === scope)) {
       changeScope(accounts.some(account => account.id === current) ? current : "");
+    } else if (page?.items.some(hit => !hasSearchOwner(hit, accounts))) {
+      clear();
     }
-  }, [accounts, current, scope, changeScope]);
+  }, [accounts, current, scope, changeScope, page, clear]);
   useEffect(() => {
     if (folder && folder !== "INBOX" && !folders.some(item => item.id === folder)) {
       setFolder("");
@@ -295,8 +301,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     requestedOffset.current = start;
     const version = ++searchGeneration.current;
     refreshRetryInFlight.current = background && Boolean(button);
+    const reveal = !background || button ? captureSearchPosition(queryInput.current, button) : undefined;
     setBusy(true);
-    setError(false);
+    setError(null);
     if (!background) {
       pendingPageControl.current = button ?? null;
       updatedAccounts.current.clear();
@@ -308,24 +315,26 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       const readPage = (position: number) => {
         receipts.current = [];
         if (starMode) {
-          return invoke<Page>({ kind: "starredSearch", account: scope, pending: starMode === "pending", offset: position });
+          return invoke<unknown>({ kind: "starredSearch", account: scope, pending: starMode === "pending", offset: position });
         }
         if (criteria) {
-          return invoke<Page>({ kind: "filteredSearch", account: scope, filters: criteria,
+          return invoke<unknown>({ kind: "filteredSearch", account: scope, filters: criteria,
             query: view ? "" : query.trim(), offset: position });
         }
-        return invoke<Page>({
+        return invoke<unknown>({
           kind: "search", account: scope || null, ...(folder ? { label: folder } : {}),
           query: query.trim(), offset: position,
         });
       };
-      let results = await readPage(start);
+      const checkPage = (value: unknown) =>
+        searchPage(value, availableAccounts.current, scope, starMode ? "" : criteria?.folder ?? folder);
+      let results = checkPage(await readPage(start));
       if (version !== searchGeneration.current) return;
       let nextOffset = start;
       if (start > 0 && !results.items.length) {
         // A cache change can remove all results from the requested page.
         nextOffset = 0;
-        results = await readPage(nextOffset);
+        results = checkPage(await readPage(nextOffset));
         if (version !== searchGeneration.current) return;
       }
       if (!background || button) refreshStars?.(scope ? [scope] : results.items.map(hit => hit.account));
@@ -346,10 +355,10 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         return receipt ? { ...hit, unread: receipt.unread } : hit;
       }) } : results);
       setOffset(nextOffset);
-    } catch {
+    } catch (reason) {
       if (version === searchGeneration.current) {
         requestedOffset.current = displayedOffset.current;
-        setError(true);
+        setError({ unverified: reason instanceof InvalidSearchPage, reveal: reveal?.() });
         if (background) setFailedRefresh(start);
       }
     } finally {
@@ -515,6 +524,16 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         {splitPanes && <button className="ui-button ui-button--ghost" type="button" disabled={!query && !filtered && !stars && !busy && !error && !page}
           onClick={() => { clear(); setQuery(""); setFilters(emptyFilters); queryInput.current?.focus(); }}>{t("Clear search")}</button>}
       </div>
+      {(error || failedRefresh !== null) && <MailSearchFailure error={error}>
+        {splitPanes && error && failedRefresh === null && !page && <button className="ui-button" type="button"
+          aria-disabled={searchBlocked || undefined} onClick={() => {
+            if (!searchBlocked) { queryInput.current?.focus(); void search(0); }
+          }}>{t("Retry search")}</button>}
+        {failedRefresh !== null && <button ref={refreshRetry} className="ui-button" type="button"
+          aria-disabled={searchBlocked || undefined} onClick={event => {
+            if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
+          }}>{t("Retry cached search")}</button>}
+      </MailSearchFailure>}
       <div className="mail-search-filters">
       <label>{t("Search scope")}<select className="ui-select" value={scope} onChange={e => changeScope(e.target.value)}>
         {accounts.map(a=><option key={a.id} value={a.id}>{a.address} · {a.provider==="gmail"?t("Gmail"):t("Alibaba Mail")}</option>)}
@@ -563,15 +582,6 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       {t(online ? "Search covers mail saved on this device." : "Offline. Showing mail saved on this device.")}
     </p>}
     {busy && !(page && sharedSurface?.refresh) && <p role="status">{t("Searching messages…")}</p>}
-    {error && <p role="alert">{t("Could not access local mail data.")}</p>}
-    {splitPanes && error && failedRefresh === null && !page && <button className="ui-button" type="button"
-      aria-disabled={searchBlocked || undefined} onClick={() => {
-        if (!searchBlocked) { queryInput.current?.focus(); void search(0); }
-      }}>{t("Retry search")}</button>}
-    {failedRefresh !== null && <button ref={refreshRetry} className="ui-button" type="button"
-      aria-disabled={searchBlocked || undefined} onClick={event => {
-        if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
-      }}>{t("Retry cached search")}</button>}
     {page && <>
       {controls()}
       <ul className="mail-inbox-list">{visible.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
