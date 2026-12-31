@@ -4,7 +4,7 @@ import type { Draft, Invoke } from "./index";
 import { readDrafts } from "./mail-draft-list";
 import { checkDraftDeletion, checkDraftUpdate } from "./mail-draft-version";
 import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
-import { sameDraftText, useDraftChange } from "./use-draft-change";
+import { draftTextCopy, sameDraftText, useDraftChange } from "./use-draft-change";
 
 type Scope = {
   invoke: Invoke;
@@ -88,7 +88,7 @@ export function useDraftSave(scope: Scope) {
     if (blocked || !unsaved || asCopy !== conflict || separate !== Boolean(check)) return;
     void run(async current => {
       const { recipient, subject, body } = edit;
-      const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
+      const candidate = asCopy ? draftTextCopy(edit) : edit;
       const { id, revision } = candidate;
       // Once a write starts, undo alone cannot establish what is on disk.
       if (!separate) setPending(undefined);
@@ -144,11 +144,7 @@ export function useDraftSave(scope: Scope) {
       if (draftState === "delete-unknown") {
         const outcome = checkDraftDeletion(drafts, edit, rows);
         if (outcome !== "conflict") setDrafts(rows);
-        if (outcome === "delete-missing") {
-          // Keep editable text, never carry a missing draft's identity, reply or files into a copy.
-          const { recipient, subject, body } = edit;
-          setEdit({ revision: 0, recipient, subject, body });
-        }
+        if (outcome === "delete-missing") setEdit(draftTextCopy(edit));
         setAttemptedUpdate(undefined);
         setDraftState(outcome);
         return;

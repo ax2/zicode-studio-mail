@@ -1,5 +1,6 @@
 import { t } from "@zicode/studio-sdk";
 import type { Draft } from "./index";
+import { draftTextCopy } from "./use-draft-change";
 
 type FileInfo = NonNullable<Draft["attachments"]>[number];
 export type AttachmentIntent = { kind: "pick" } | { kind: "add"; file: FileInfo } | { kind: "remove"; id: string };
@@ -12,8 +13,14 @@ export type AttachmentRefresh = {
   conflict?: boolean;
 };
 
-export function attachmentWarning(target: AttachmentRefresh, before: Draft, latest: Draft | undefined) {
-  if (!latest) return t("This draft is no longer available. Check saved drafts.");
+export function reviewAttachmentChange(target: AttachmentRefresh, before: Draft, rows: Draft[]) {
+  const latest = rows.find(row => row.id === target.id);
+  if (!latest) return { draft: draftTextCopy(before), state: "delete-missing", notice: "" } as const;
+  if (latest.revision < target.revision) throw Error("mail_conflict");
+  return { draft: latest, state: "clean", notice: attachmentWarning(target, before, latest) } as const;
+}
+
+function attachmentWarning(target: AttachmentRefresh, before: Draft, latest: Draft) {
   if (latest.revision === before.revision && target.receiptError) return target.receiptError;
 
   // A newer revision may reflect an unrelated edit in another window.
