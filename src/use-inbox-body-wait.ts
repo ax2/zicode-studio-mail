@@ -22,7 +22,7 @@ export function useInboxBodyWait<T>(invoke: Invoke, account: string, folder: str
   }
 
   async function preview(lookup: () => Promise<T | null>, show: (body: T | null) => void,
-    cancel: () => void, fail: () => void) {
+    cancel: () => void, fail: (error: unknown) => void) {
     if (current.current) return;
     const request = () => wait.cancel();
     current.current = request;
@@ -35,7 +35,7 @@ export function useInboxBodyWait<T>(invoke: Invoke, account: string, folder: str
     } catch (error) {
       if (current.current !== request) return;
       if (String(error).replace(/^Error:\s*/, "") === "mail_cache_empty") show(null);
-      else fail();
+      else fail(error);
     } finally {
       if (current.current === request) {
         current.current = null;

@@ -3,6 +3,7 @@ import { mailError } from "./AlibabaInbox";
 import { gmailError } from "./GmailInbox";
 import type { Attachment, MessageRef } from "./MailAttachments";
 import type { Invoke } from "./index";
+import { readMailBody } from "./mail-body-scope";
 
 export type SearchMailBody = {
   text: string | null;
@@ -31,9 +32,8 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
         return Boolean(grant?.connected && grant.read);
       },
       async read(download) {
-        const body = await gmail<(Omit<SearchMailBody, "text"> & { plainText: string | null }) | null>({
-          kind: download ? "read" : "cachedBody", ...message,
-        });
+        const body = await readMailBody<Omit<SearchMailBody, "text"> & { plainText: string | null }>(
+          gmail, message, download ? "read" : "cachedBody");
         return body ? { text: body.plainText, html: body.html, attachments: body.attachments, inlineImages: body.inlineImages } : null;
       },
     };
@@ -50,9 +50,9 @@ export function searchBodyAccess(hit: SearchMessage, gmail?: Invoke, alibaba?: I
     },
     async read(download) {
       try {
-        return await alibaba<SearchMailBody>({ kind: download ? "read" : "cachedBody", ...message });
+        return await readMailBody<SearchMailBody>(alibaba, message, download ? "read" : "cachedBody");
       } catch (reason) {
-        if (!download && String(reason).includes("mail_cache_empty")) return null;
+        if (!download && String(reason).replace(/^Error:\s*/, "") === "mail_cache_empty") return null;
         throw reason;
       }
     },

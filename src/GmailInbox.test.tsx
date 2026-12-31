@@ -533,7 +533,7 @@ it.each([false, true])("rechecks the saved Gmail grant after a read permission e
     if (request.kind === "cachedLabels") return [{ id: "Archive", name: "Archive" }];
     if (request.kind === "cachedPage") return { items: [entry], nextCursor: null };
     if (request.kind === "cachedBody") {
-      return { ...entry, plainText: "Cached body after rejection", attachments: [{ id: "part", name: "saved.txt", size: 10 }] };
+      return { ...entry, plainText: "Cached body after rejection", attachments: [{ id: 0, name: "saved.txt", size: 10 }] };
     }
     if (request.kind === "delivery") return null;
     if (request.kind === "list") {
