@@ -60,6 +60,8 @@ const invalidReceipts: [string, unknown][] = [
   ["missing selection", { views: [view] }],
   ["wrong selection", { views: [view, { ...different, name: "Another" }], selected: "other" }],
   ["wrong account", { views: [view], selected: view.id, account: "b" }],
+  ["wrong accountId", { views: [view], selected: view.id, accountId: "b" }],
+  ["conflicting row owners", { views: [{ ...view, account: "a", accountId: "b" }], selected: view.id }],
   ["foreign row", { views: [{ ...view, account: "b" }], selected: view.id }],
   ["other name", { views: [{ ...view, name: "Other" }], selected: view.id }],
   ["sender", { views: [different], selected: different.id }],
@@ -211,4 +213,20 @@ it("keeps a later check active when returning to the same host and account", asy
   expect(screen.getByRole("status").textContent).toContain("same name and filters");
   expect(onApply).not.toHaveBeenCalled();
   expect(invoke).toHaveBeenCalledTimes(6);
+});
+
+it("keeps a pending name through conflicting list and row owners until a valid read-only check", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [] }).mockRejectedValueOnce(Error("mail_storage"))
+    .mockResolvedValueOnce({ views: [view], account: "a", accountId: "b" })
+    .mockResolvedValueOnce({ views: [{ ...view, accountId: "b" }] })
+    .mockResolvedValueOnce({ views: [{ ...view, account: "a", accountId: "a" }], accountId: "a" });
+  const { onApply } = await setup(invoke, true);
+  await click("Save");
+  keptInput();
+  await click(check);
+  keptInput();
+  await click(check);
+  expect(screen.getByLabelText<HTMLSelectElement>("Saved searches").value).toBe(view.id);
+  expect(invoke.mock.calls).toEqual([[list], [save], [list], [list], [list]]);
+  expect(onApply).not.toHaveBeenCalled();
 });
