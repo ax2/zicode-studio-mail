@@ -207,7 +207,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
 }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const directoryId = useId();
-  const directory = useMemo(() => ({ target, showingFolder: activePane === "inbox" }), [target, activePane]);
+  const directory = useMemo(() => ({ target, activePane }), [target, activePane]);
   const sizing = useMailPaneStyle("directory");
   const picker = useRef<HTMLSelectElement>(null);
   const returnPickerFocus = useRef(false);
