@@ -74,8 +74,9 @@ async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[n
 export function provider(gmail: boolean, local?: Invoke): Invoke {
   const directories = sampleFolders(gmail);
   return (async (r: Record<string, unknown>) => {
+    const folder = (gmail ? r.label : r.folder) ?? "INBOX";
     const rows = messages(String(r.accountId)).filter(row =>
-      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === ((gmail ? r.label : r.folder) ?? "INBOX"));
+      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === folder);
     const selected = () => rows.find(row => row.account === r.accountId && (gmail
       ? row.id === r.id : row.epoch === r.uidValidity && row.uid === r.uid));
     switch (r.kind) {
@@ -91,6 +92,11 @@ export function provider(gmail: boolean, local?: Invoke): Invoke {
         }
         return directories(String(r.accountId), r);
       case "cachedPage": {
+        // The selected folder can outlive the sample directory when SQLite is reopened.
+        if (!rows.length) {
+          const current = directories(String(r.accountId), r);
+          if (!Array.isArray(current) || !current.some(row => row.id === folder)) return null;
+        }
         const items = local ? await applySampleRead(local, rows) : rows;
         return gmail ? { items, nextCursor: null } : { uidValidity: 1, messages: items, next: null };
       }
