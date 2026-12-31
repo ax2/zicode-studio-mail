@@ -195,6 +195,7 @@ div.mail-read-body{white-space:normal}div.mail-read-body pre{white-space:pre-wra
   border-color: var(--accent);
   background: var(--accent-subtle);
 }
+.mail-local .mail-reader-content { display: contents; }
 .mail-inbox-reader article h3 { margin-block: var(--space-2); }
 .mail-message-list-meta {
   display: flex;
