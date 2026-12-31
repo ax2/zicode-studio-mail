@@ -14,7 +14,7 @@ it("accepts empty drafts, optional metadata and same-name files with distinct ID
   const rows = [
     draft,
     { ...draft, id: "b", gmailReply: false, attachments: [file, { ...file, id: "two" }] },
-    { ...draft, id: "c", gmailReply: true, attachments: [file] },
+    { ...draft, id: "c", account: "account", accountId: "account", gmailReply: true, attachments: [file] },
   ];
   await expect(read([])).resolves.toEqual([]);
   await expect(read(rows)).resolves.toEqual(rows);
@@ -27,6 +27,9 @@ it.each([
   ["blank ID", [{ ...draft, id: "  " }]],
   ["non-string ID", [{ ...draft, id: 1 }]],
   ["reused ID", [draft, { ...draft, revision: 2 }]],
+  ["other owner", [{ ...draft, account: "other" }]],
+  ["other account ID", [{ ...draft, accountId: "other" }]],
+  ["conflicting account fields", [{ ...draft, account: "account", accountId: "other" }]],
   ["missing revision", [{ ...draft, revision: undefined }]],
   ["unsaved revision", [{ ...draft, revision: 0 }]],
   ["unsafe revision", [{ ...draft, revision: Number.MAX_SAFE_INTEGER + 1 }]],

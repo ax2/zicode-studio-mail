@@ -49,7 +49,7 @@ bun run dev --mode native --port 5182 --strictPort
 
 没有收到有效的签名保存结果时，邮箱会从本机重新核对该账号。确认未写入时会保留输入，可以核对后再点一次「保存签名」。如果暂时无法核对，邮箱会暂停为这个账号的新邮件和回复自动插入签名。选择「重新读取签名」可重试核对，不会重复写入。取消本次修改不会恢复使用尚未核实的旧签名。
 
-[转发附件接口](https://github.com/ax2/zicode-studio-mail/issues/167)要求宿主在可复制的各附件返回 `forwardVersion: 1` 和稳定的 `selection`。勾选后使用独立命令 `forwardWithAttachmentsV1`，携带原邮件引用及顺序一致的 `parts: [{ id, selection }]`。宿主需要检查账号、邮件版本、全部附件和容量，原子保存并返回含附件清单的完整草稿。不支持时可另存并手动添加，未勾选仍调用 `forwardDraft`。
+[转发附件接口](https://github.com/ax2/zicode-studio-mail/issues/167)要求宿主在可复制的各附件返回 `forwardVersion: 1` 和稳定的 `selection`。勾选后使用独立命令 `forwardWithAttachmentsV1`，携带原邮件引用及顺序一致的 `parts: [{ id, selection }]`。宿主需要检查账号、邮件版本、全部附件和容量，原子保存并返回含附件清单的完整草稿。每个源附件的 id 在该邮件内唯一，selection 不可为空白。转发收件人为空，不能带回复标记，若回执包含 account 或 accountId 必须与原账号一致。不支持时可另存并手动添加，未勾选仍调用 `forwardDraft`，此时草稿不得附加文件。回执与选择不符时保留原编辑，先在原账号重载草稿核对，不自动重发。
 
 真实账号认证、联网收发、附件文件操作、远程图片授权、投递回执和实际提供商缓存由桌面宿主负责。独立调试只演示示例消息和本地业务。离线适配器拒绝未知提供商操作。测试使用临时数据库。
 

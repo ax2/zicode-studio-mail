@@ -28,11 +28,17 @@ export function checkNewDraft(draft: Draft, existing: Draft[]) {
   }
 }
 
+// Older hosts omit the owner. An explicit owner must always match the requested account.
+export function validDraftList(rows: Draft[], account: string) {
+  return validRows(rows, validDraft) && rows.every(row =>
+    (!("account" in row) || row.account === account) && (!("accountId" in row) || row.accountId === account));
+}
+
 // Validate the entire snapshot before replacing editor state. Dropping a bad
 // row would make a saved draft or an attachment appear to have been deleted.
 export async function readDrafts(invoke: Invoke, account: string) {
   const rows = await invoke<Draft[]>({ kind: "drafts", account });
-  if (!validRows(rows, validDraft) || rows.some(row => "account" in row && row.account !== account)) {
+  if (!validDraftList(rows, account)) {
     throw Error("mail_storage");
   }
   return rows;
