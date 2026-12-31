@@ -147,7 +147,9 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const gmail=owner?.provider==="gmail"&&gmailTransport;
   const alibaba=owner?.provider==="alibaba"&&transport;
   const activity=alibaba ? mailActivity?.account===account ? mailActivity.activity : "blocking" : null;
-  const mailBusy=activity!==null;
+  const providerBusy = activity !== null;
+  // Automatic inbox refresh can outlive its pane. It does not own the local draft.
+  const mailBusy = providerBusy && activity !== "background-sync";
   const accountSwitchBlocked=busy||activity==="blocking";
   const reportAlibabaBusy=useCallback((activity:AlibabaActivity)=>setMailActivity({account,activity}),[account]);
   async function run(fn:(isCurrent:()=>boolean)=>Promise<void>, onError?:(error:unknown)=>void) {
@@ -196,7 +198,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     focusReply.current=draft.id;
   }
   async function replyFromCache(id:string, create:()=>Promise<Draft>, isCurrent:()=>boolean){
-    if(mailBusy || draftsUnavailable || attachmentRefresh || !isCurrent() || !accounts.some(row=>row.id===id && (row.provider==="alibaba"||row.provider==="gmail")))return;
+    if(providerBusy || draftsUnavailable || attachmentRefresh || !isCurrent() || !accounts.some(row=>row.id===id && (row.provider==="alibaba"||row.provider==="gmail")))return;
     await run(async()=>{
       if (!await discard(id !== account) || !isCurrent()) return;
       const rows = id === account ? undefined : await readDrafts(invoke, id);
@@ -619,7 +621,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       gmailLoss={id => gmailAuthorizations.get(id)?.loss}
       alibabaReadRejected={id => alibabaAuthorizations.get(id)?.readRejected === true}
       connectionRevision={id => connectionRevisions.get(id) ?? 0} feedback={accountFeedback}
-      busy={accountSwitchBlocked} addingBlocked={busy || mailBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
+      busy={accountSwitchBlocked} addingBlocked={busy || providerBusy} onOpen={openManagedMailbox} onAdd={addManagedAccount} onAction={manageAccount}
         />}
       </div>
     </section>}
@@ -633,7 +635,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       active={!inWorkspace || (workspaceActive && view === "mail" && pane === "search")}
       autoMarkRead={preferences.autoMarkRead && workspaceActive && view === "mail"}
       autoDownloadMessageBody={inWorkspace && workspaceActive && pane === "search" && preferences.inbox.autoDownloadMessageBody}
-      onReply={replyFromCache} replyBlocked={draftBlocked||mailBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
+      onReply={replyFromCache} replyBlocked={draftBlocked||providerBusy} splitPanes={inWorkspace} readingLayout={readingLayout}
       sharedSurface={searchInInbox ? searchTargets && { ...searchTargets, refresh: searchRefresh } : undefined} onReadingChange={setSearchHasResult}/>}
     </MailPreviewActive.Provider>
     </div>
@@ -714,7 +716,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       disabled={dirty} actionRef={addAttachmentButton} onChange={startAttachment} />}
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
       configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
-    {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account}/>}
+    {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account} blocked={providerBusy}/>}
     {savedDraftReady && !conflict && <MailDraftDeleteButton drafts={drafts} edit={edit} onDelete={deleteDraft} />}</fieldset>}
     </div>
     </DraftRecoveryAutoFocus.Provider>
