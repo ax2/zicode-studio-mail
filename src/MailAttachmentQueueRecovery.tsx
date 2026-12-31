@@ -40,7 +40,7 @@ export function MailAttachmentQueueRecovery({ error, items, onRemove, onRetry, o
     if (items.length === 1) {
       close();
       focusMail();
-    } else if (document.activeElement === button) {
+    } else if (button.ownerDocument.activeElement === button) {
       const actions = dialog.current?.querySelectorAll<HTMLButtonElement>("li button");
       (actions?.[index + 1] ?? actions?.[index - 1])?.focus();
     }

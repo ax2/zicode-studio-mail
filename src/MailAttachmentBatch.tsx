@@ -64,7 +64,11 @@ function batchError(error: unknown): string {
   }
 }
 
-export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; children: ReactNode }) {
+export function MailAttachmentBatch({ invoke, children, workspaceActive = true }: {
+  invoke: Invoke;
+  children: ReactNode;
+  workspaceActive?: boolean;
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
@@ -95,7 +99,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     if (!review || !dialog.current || dialog.current.open) return;
     if (typeof dialog.current.showModal === "function") dialog.current.showModal();
     else dialog.current.setAttribute("open", "");
-  }, [review]);
+  }, [review, workspaceActive]);
 
   async function prepare(replace?: Review) {
     if (!source.active || source.locked || source.batchId !== replace?.plan.batchId) return;
@@ -114,7 +118,8 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
       if (obsolete || !Array.isArray(plan.rows) || plan.rows.length !== snapshot.length ||
           plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() ||
             /[\\/]/.test(row.fileName) || typeof row.conflict !== "boolean")) {
-        await source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
+        // A stalled release must not keep the user locked out of the local queue.
+        void source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         if (!obsolete) throw Error("mail_attachment_invalid_plan");
         return;
       }
@@ -208,7 +213,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     if (items.length === 1) setError("");
   }
 
-  const recovery = error && items.length > 0 ? <MailAttachmentQueueRecovery error={error} items={items}
+  const recovery = workspaceActive && error && items.length > 0 ? <MailAttachmentQueueRecovery error={error} items={items}
     onRemove={remove} onRetry={() => void prepare()} onDismiss={() => setError("")} /> : null;
   return <QueueContext.Provider value={{
     items, busy: busy || Boolean(review), limit: LIMIT, recovery,
@@ -222,7 +227,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     prepare,
   }}>
     {children}
-    {review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
+    {workspaceActive && review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
       onCancel={event => { event.preventDefault(); close(); }}>
       <h2 id={heading} ref={reviewHeading} tabIndex={-1}>{t("Preview attachment filenames")}</h2>
       {review.error && <p role="alert">{review.error}</p>}

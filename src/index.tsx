@@ -743,7 +743,8 @@ export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Inv
   function render() {
     const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated}/>;
     const workspace = batch?.workspace();
-    const content = workspace && batch ? <MailAttachmentBatch key={workspace} invoke={batch.invoke}>{mail}</MailAttachmentBatch> : mail;
+    const content = workspace && batch
+      ? <MailAttachmentBatch key={workspace} invoke={batch.invoke} workspaceActive={active}>{mail}</MailAttachmentBatch> : mail;
     const preview = options.isolated === true && options.previewSampleText
       ? <MailSamplePreview.Provider value={options.previewSampleText}>{content}</MailSamplePreview.Provider> : content;
     root?.render(options.isolated === true && options.sampleRead

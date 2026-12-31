@@ -75,6 +75,29 @@ it("removes a file from a different reader and requests only the remaining selec
   }));
 });
 
+it("lets the user edit and retry while the host is still releasing an invalid plan", async () => {
+  let finish!: () => void;
+  const release = new Promise<void>(resolve => { finish = resolve; });
+  const { batch, download } = setup();
+  batch.mockResolvedValueOnce(invalid).mockImplementationOnce(() => release).mockResolvedValueOnce(valid);
+  await act(async () => { click("Review queued attachments (2)"); });
+  expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: invalid.batchId });
+  expect(screen.getByRole("alert").textContent).toContain("Could not verify");
+  click("Edit queue (2)");
+  const queue = screen.getByRole("dialog");
+  fireEvent.click(within(queue).getByRole("button", { name: removeLabel, description: /writer@example/ }));
+  fireEvent(queue, new Event("cancel", { cancelable: true }));
+  expect(document.activeElement).toBe(button("Edit queue (1)"));
+  expect(batch).toHaveBeenCalledTimes(2);
+  click(retry);
+  await screen.findByRole("dialog", { name: "Preview attachment filenames" });
+  await act(async () => finish());
+  expect(screen.getByRole("dialog").textContent).toContain(editor);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(batch).toHaveBeenCalledTimes(3);
+  expect(download).not.toHaveBeenCalled();
+});
+
 it("returns to the previous remove button and clears the failure when the last item is removed", async () => {
   const { batch, download } = setup();
   const queue = await failPreview();
@@ -100,6 +123,25 @@ it("retires both the warning and open list when the workspace changes", async ()
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: /Review queued/ })).toBeNull();
   expect(batch).toHaveBeenCalledTimes(2);
+  expect(download).not.toHaveBeenCalled();
+});
+
+it("releases a late retry plan once and leaves the replacement workspace alone", async () => {
+  const { batch, download, plan, replace } = setup();
+  await failPreview();
+  click("Done");
+  let finish!: (value: unknown) => void;
+  plan.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click(retry);
+  expect(button("Review queued attachments (2)")).toHaveProperty("disabled", true);
+  replace();
+  click("Queue attachment notes.txt");
+  await act(async () => finish({ batchId: "old-retry", rows: [row, row] }));
+  expect(batch.mock.calls.map(([request]) => request.kind)).toEqual(["prepare", "cancel", "prepare", "cancel"]);
+  expect(batch).toHaveBeenLastCalledWith({ kind: "cancel", batchId: "old-retry" });
+  expect(button("Review queued attachments (1)")).toHaveProperty("disabled", false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(download).not.toHaveBeenCalled();
 });
 
