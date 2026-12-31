@@ -222,6 +222,7 @@ export async function reconcileMailMutation<T, Id extends MailId>(
   isCurrent: () => boolean,
   apply: (data: T, server: boolean) => void,
   applyConfirmed?: () => boolean,
+  onConfirmedReadFailure?: () => void,
 ) {
   const requested = ids.slice();
   try {
@@ -257,6 +258,13 @@ export async function reconcileMailMutation<T, Id extends MailId>(
   }
   if (!isCurrent()) return;
   if (applyConfirmed?.()) return;
-  const cached = await readCache();
+  let cached: T;
+  try {
+    cached = await readCache();
+  } catch (error) {
+    if (!onConfirmedReadFailure) throw error;
+    if (isCurrent()) onConfirmedReadFailure();
+    return;
+  }
   if (isCurrent()) apply(cached, false);
 }
