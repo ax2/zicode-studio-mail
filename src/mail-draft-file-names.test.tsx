@@ -3,6 +3,7 @@ import { setLocale } from "@zicode/studio-sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import { Mail, type Draft, type Invoke } from "./index";
 import { MailDelivery } from "./MailDelivery";
+import { SampleDraftFiles } from "./MailDraftAttachments";
 
 const first = { id: "stored-z", name: "review.txt", size: 28 };
 const other = { id: "stored-a", name: "agenda.pdf", size: 96 };
@@ -118,4 +119,23 @@ it.each(["alibaba", "gmail"] as const)("keeps the same filenames and order when 
   await click(zh ? "取消" : "Cancel");
   expect(document.activeElement).toBe(button(review));
   expect(invoke).toHaveBeenCalledExactlyOnceWith({ kind: "delivery", accountId: "one", draftId: draft.id, revision: 3 });
+});
+
+it.each(["en", "zh-CN"] as const)("numbers matching draft names only after opening the isolated list in %s", async locale => {
+  const zh = locale === "zh-CN";
+  setLocale(locale);
+  const { container } = render(<SampleDraftFiles files={draft.attachments} />);
+  const toggle = zh ? "草稿附件（3）" : "Draft attachments (3)";
+  expect(container.textContent).toBe(toggle);
+  await click(toggle);
+  expect(button(toggle).getAttribute("aria-expanded")).toBe("true");
+  expect(Array.from(button(toggle).parentElement?.children ?? []).slice(1).map(row => row.textContent)).toEqual([
+    "review.txt · " + (zh ? "同名 1/2" : "1 of 2") + " (28 B)",
+    "agenda.pdf (96 B)",
+    "review.txt · " + (zh ? "同名 2/2" : "2 of 2") + " (28 B)",
+  ]);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(container.textContent).not.toContain("stored-");
+  await click(toggle);
+  expect(container.textContent).toBe(toggle);
 });

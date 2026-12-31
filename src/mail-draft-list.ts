@@ -32,6 +32,8 @@ export function checkNewDraft(draft: Draft, existing: Draft[]) {
 // row would make a saved draft or an attachment appear to have been deleted.
 export async function readDrafts(invoke: Invoke, account: string) {
   const rows = await invoke<Draft[]>({ kind: "drafts", account });
-  if (!validRows(rows, validDraft)) throw Error("mail_storage");
+  if (!validRows(rows, validDraft) || rows.some(row => "account" in row && row.account !== account)) {
+    throw Error("mail_storage");
+  }
   return rows;
 }

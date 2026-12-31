@@ -147,6 +147,7 @@ it("recognizes a legacy Archive but does not guess IMAP Trash from its display n
   setLocale("en");
   const remote = vi.fn(async (request: Record<string, unknown>) => {
     if (request.kind === "credentialStatus") return { enabled: true, configured: true };
+    if (request.kind === "moveMessages") return { completed: [30], incomplete: [], unknown: [] };
     if (request.kind === "cachedFolders") return [
       { id: "Trash", name: "Trash", moveSupported: true },
       { id: "LegacyArchive", name: "归档", moveSupported: true },
@@ -159,7 +160,19 @@ it("recognizes a legacy Archive but does not guess IMAP Trash from its display n
   fireEvent.click(await screen.findByRole("checkbox", { name: "Select message: Inbox fixture" }));
   expect(screen.queryByText("The IMAP server has not declared an available Trash folder.")).toBeNull();
   expect(button("Archive messages")).toHaveProperty("disabled", false);
-  expect(button("Move to Trash")).toHaveProperty("disabled", true);
+  const trash = button("Move to Trash");
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(trash);
+  const choose = screen.getByRole("combobox", { name: "Choose a Trash folder for this move" });
+  expect(choose).toHaveProperty("value", "");
+  const select = () => fireEvent.change(choose, { target: { value: "Trash" } });
+  await act(async () => { select(); });
+  expect(confirm).toHaveBeenCalledWith("Move 1 message(s) to “Trash” as Trash?");
+  expect(remote.mock.calls.some(([r]) => r.kind === "moveMessages")).toBe(false);
+  await act(async () => { select(); });
+  expect(remote).toHaveBeenCalledWith({ kind: "moveMessages", accountId: "a", folder: "INBOX",
+    uidValidity: 7, uids: [30], targetFolder: "Trash" });
+  expect(remote.mock.calls.some(([r]) => r.kind === "trashMessages")).toBe(false);
 });
 
 it("shows saved Alibaba headers without carrying metadata across equal folder UIDs", async () => {

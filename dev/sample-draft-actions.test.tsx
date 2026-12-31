@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { setLocale } from "@zicode/studio-sdk";
 import { afterEach, expect, it, vi } from "vitest";
-import { Mail, type Invoke } from "../src";
+import { Mail, type Draft, type Invoke } from "../src";
+import { provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
 import { sampleDraftControl } from "./sample-draft-actions";
 
@@ -90,6 +91,33 @@ it.each([[false, true], [true, false]])("requires isolation and explicit support
   await open(memoryMail(), { isolated, enabled });
   expect(screen.queryByRole("button", { name: add })).toBeNull();
   expect(!!screen.queryByRole("button", { name: "Add attachment" })).toBe(!isolated);
+});
+
+it("preserves forwarded files while adding and removing only the fixed sample", async () => {
+  const local = memoryMail();
+  const imap = provider(false, local);
+  const invoke = withSamples(local);
+  setLocale("en");
+  render(<Mail isolated invoke={invoke} transport={imap} sampleDraftFile={sampleDraftControl(local, false)} />);
+  const click = async (name: string) => { await act(async () => { fireEvent.click(button(name)); }); };
+  fireEvent.click(await screen.findByRole("button", { name: /Editorial calendar/ }));
+  fireEvent.click(await screen.findByLabelText("Include attachments (2)"));
+  await click("Forward email");
+  const current = async () => (await invoke<Draft[]>({ kind: "drafts", account: "demo-a" }))[0];
+  const draft = await current();
+  expect(draft.attachments?.map(file => file.name)).toEqual(["outline.txt", "checklist.txt"]);
+  expect(screen.queryByText(/checklist.txt \(/)).toBeNull();
+  await click("Draft attachments (2)");
+  expect(screen.getByText(/checklist.txt \(/)).toBeTruthy();
+  await click(add);
+  expect(screen.queryByText(/checklist.txt \(/)).toBeNull();
+  expect(button("Draft attachments (3)").getAttribute("aria-expanded")).toBe("false");
+  expect((await current()).attachments).toEqual([...(draft.attachments ?? []), { id: "sample-note-v1", name: "sample-note.txt", size: 28 }]);
+  await click(remove);
+  expect(await current()).toEqual({ ...draft, revision: draft.revision + 2 });
+  expect(button("Draft attachments (2)").getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: "Remove attachment" })).toBeNull();
+  expect(await invoke({ kind: "drafts", account: "demo-g" })).toEqual([]);
 });
 
 it.each(["add", "remove"])("keeps the sample action available after a conflicting %s changed only another file", async action => {

@@ -6,7 +6,9 @@ import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import { MailSearchSurface } from "./MailListActions";
 
-export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string };
+export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string;
+  folderVersion?: 1; revision?: string; editable?: boolean; empty?: boolean;
+};
 export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
