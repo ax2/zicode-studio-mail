@@ -129,6 +129,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
   const { draftActions, savingDraft, draftError, setDraftError } = useSearchDraft({
     source: readingRequest, access: readingAccess, onCreate: onReply, blocked: replyBlocked || loadingBody,
     hit: reading?.status === "ready" || reading?.status === "missing" ? reading.hit : undefined,
+    files: reading?.status === "ready" ? reading.body.attachments : undefined,
     canForward: reading?.status === "ready" && Boolean(reading.body.text?.trim()) && !attachmentRefresh,
   });
   const readKey = JSON.stringify(readingAccess?.message);
@@ -160,6 +161,13 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     return observedReadAccess.get(account) ?? (verifiedReadAccess?.hit.account === account && verifiedReadAccess === readingOwner);
   }
   const canDownloadReading = reading ? canDownloadFrom(reading.hit.account) : false;
+  function attachmentDirectory(hit: Hit) {
+    // A Gmail hit may omit the label that scoped the search. Directory IDs are local to one account.
+    if (hit.account !== scope) return hit.folder;
+    const id = hit.folder || (hit.provider === "gmail" ? folder : undefined);
+    if (!id || id === "INBOX") return id;
+    return folders.find(item => item.id === id)?.name ?? hit.folder;
+  }
   const needsConnection = readingAccess && !canDownloadReading && (reading?.status === "missing" || draftError?.refresh || attachmentRefresh);
   const connectionHint = useId();
   const searchBlocked = busy || loadingBody;
@@ -569,7 +577,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         if (!searchBlocked) void search(failedRefresh, true, event.currentTarget);
       }}>{t("Retry cached search")}</button>}
     {page && <>
-      {controls}
+      {controls()}
       <ul className="mail-inbox-list">{visible.map((hit, index)=><li className="mail-search-star-row" key={JSON.stringify([hit.account,hit.provider,hit.folder,hit.epoch,hit.id])}>
         <button className="ui-button" type="button" {...resultProps(index, Boolean(reading && isSameMessage(reading.hit, hit)))}
           onClick={event => void open(hit, "cache", event.currentTarget)}><strong translate="no">{hit.subject || t("No subject")}</strong>
@@ -631,6 +639,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
 
         {readingAccess && <MailAttachments key={JSON.stringify(readingAccess.message)} items={reading.body.attachments}
           invoke={readingAccess.invoke} message={readingAccess.message} messageTitle={reading.hit.subject}
+          origin={{ address: reading.hit.address, directory: attachmentDirectory(reading.hit), sender: reading.hit.sender }}
           canDownload={canDownloadReading} stale={attachmentRefresh !== null}
           onReauthorize={onReadRejected && (() => { onReadRejected(reading.hit.account, reading.hit.provider); })}
           onStale={() => {

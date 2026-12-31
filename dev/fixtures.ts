@@ -1,6 +1,7 @@
 import type { Invoke } from "../src";
 import type { SearchFilters } from "../src/MailSearchViews";
-import { sampleAttachments } from "./sample-attachments";
+import { previewSampleText, sampleAttachments } from "./sample-attachments";
+import { sampleFolders } from "./sample-folders";
 import { applySampleRead } from "./sample-read";
 
 export const accounts = [
@@ -38,7 +39,7 @@ function messages(account: string) {
   });
 }
 
-async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[number], forward: boolean) {
+async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[number], forward: boolean, parts?: unknown) {
   const { account, provider, address, subject, sender, date, replyTo, text } = message;
   const active = await local<typeof accounts>({ kind: "accounts" });
   if (!active.some(row => row.id === account && row.provider === provider && row.address === address)) {
@@ -52,7 +53,18 @@ async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[n
     body: forward ? ["", "", "---------- Forwarded message ----------", "From: " + sender, "Date: " + date,
       "Subject: " + subject, "", ...text.split(/\r\n?|\n/).map(line => "> " + line), ""].join("\n") : "",
   };
-  // Persist ordinary text only. A fixture cannot create a provider thread or copy attachments.
+  if (parts !== undefined) {
+    const source = provider === "gmail" ? { accountId: account, id: message.id }
+      : { accountId: account, folder: message.folder, uidValidity: message.epoch, uid: message.uid };
+    if (!Array.isArray(parts) || !parts.length || parts.length !== message.attachments.length) throw Error("mail_inbox_changed");
+    const files = message.attachments.map((item, i) => {
+      const text = previewSampleText(source, item);
+      if (text === undefined || item.id !== parts[i]?.id || item.selection !== parts[i]?.selection) throw Error("mail_inbox_changed");
+      return { name: item.name, text };
+    });
+    const receipt = await local({ kind: "sampleForward", account, subject: draft.subject, body: draft.body, files });
+    return { ...draft, ...receipt as object };
+  }
   const receipt = await local<{ id: string; revision: number }>({ kind: "save", account, revision: 0, ...draft });
   if (typeof receipt?.id !== "string" || !receipt.id.trim() || receipt.revision !== 1) throw Error("mail_storage");
   return { id: receipt.id, revision: receipt.revision, ...draft };
@@ -60,32 +72,41 @@ async function sampleDraft(local: Invoke, message: ReturnType<typeof messages>[n
 
 // Only fixed, local samples are readable. No provider credentials or network transport.
 export function provider(gmail: boolean, local?: Invoke): Invoke {
+  const directories = sampleFolders(gmail);
   return (async (r: Record<string, unknown>) => {
     const rows = messages(String(r.accountId)).filter(row =>
-      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === (r.folder ?? "INBOX"));
+      row.provider === (gmail ? "gmail" : "alibaba") && row.folder === ((gmail ? r.label : r.folder) ?? "INBOX"));
     const selected = () => rows.find(row => row.account === r.accountId && (gmail
       ? row.id === r.id : row.epoch === r.uidValidity && row.uid === r.uid));
     switch (r.kind) {
       case "status": return { connected: false, read: false, send: false, modify: false };
       case "credentialStatus": return { enabled: false, configured: false };
-      case "cachedFolders": return [{ id: "INBOX", name: "Inbox" }, { id: "Archive", name: "Archive" }];
-      case "cachedLabels": return [{ id: "INBOX", name: "Inbox" }];
+      case "folders":
+      case "labels":
+      case "cachedFolders":
+      case "cachedLabels":
+      case "changeFolderV1":
+        if (!accounts.some(owner => owner.id === r.accountId && owner.provider === (gmail ? "gmail" : "alibaba"))) {
+          throw Error("mail_account_not_found");
+        }
+        return directories(String(r.accountId), r);
       case "cachedPage": {
         const items = local ? await applySampleRead(local, rows) : rows;
         return gmail ? { items, nextCursor: null } : { uidValidity: 1, messages: items, next: null };
       }
       case "replyDraft":
-      case "forwardDraft": {
+      case "forwardDraft":
+      case "forwardWithAttachmentsV1": {
         if (!local) throw Error("Offline demo");
         const source = selected();
         if (!source) throw Error("mail_cache_empty");
-        return sampleDraft(local, source, r.kind === "forwardDraft");
+        return sampleDraft(local, source, r.kind !== "replyDraft", r.kind === "forwardWithAttachmentsV1" ? r.parts ?? null : undefined);
       }
       case "cachedBody": {
         const row = selected();
         if (!row) return null;
         const [message] = local ? await applySampleRead(local, [row]) : [row];
-        return { ...message, summary: message };
+        return { ...message, summary: message, attachments: message.attachments.map(file => ({ ...file, forwardVersion: 1 })) };
       }
       default: throw Error("Offline demo");
     }
