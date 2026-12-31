@@ -2,14 +2,16 @@ import { useRef } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { MailAccount } from "./MailAccountManagement";
 import type { useSignatureEdit } from "./mail-signature-edit";
+import { signaturesFor } from "./mail-signature-snapshot";
 import { useSignatureActionFocus } from "./use-signature-action-focus";
 
 export type { MailSignatures } from "./mail-signature-snapshot";
 
 // Only seed newly created drafts. Once inserted this is ordinary editable message text.
 export function initialSignature(account: MailAccount | undefined, kind: "newMessage" | "reply") {
-  if (account?.signatures?.pendingCheck) return "";
-  const value = account?.signatures?.[kind];
+  const signatures = signaturesFor(account);
+  if (signatures.pendingCheck) return "";
+  const value = signatures[kind];
   return value?.trim() ? "\n\n-- \n" + value : "";
 }
 
@@ -20,7 +22,7 @@ function SignaturePreview({ owner, compare = false }: { owner: MailAccount; comp
     <div className="mail-signature-fields">
       {(["newMessage", "reply"] as const).map(kind => <div key={kind}>
         <strong>{t(kind === "newMessage" ? "New message signature" : "Reply signature")}</strong>
-        <pre translate="no">{(compare ? owner.signatures?.[kind] : initialSignature(owner, kind).trimStart()) || t("No signature")}</pre>
+        <pre translate="no">{(compare ? signaturesFor(owner)[kind] : initialSignature(owner, kind).trimStart()) || t("No signature")}</pre>
       </div>)}
     </div>
   </section>;

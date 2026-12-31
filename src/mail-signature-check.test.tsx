@@ -56,7 +56,8 @@ async function begin(snapshot: unknown, response: unknown = null, first = false)
   return { requests, reads, view, calls: () => requests.map(r => r.kind) };
 }
 
-it.each([null, { revision: 9 }, { revision: 2, account: "b" }, { revision: 2, reply: "Other" },
+it.each([null, { revision: 9 }, { revision: 2, account: "b" }, { revision: 2, accountId: "b" },
+  { revision: 2, account: "a", accountId: "b" }, { revision: 2, reply: "Other" },
   { revision: 2, newMessage: "Old" }, new Error("mail_storage")])(
   "checks a missing or inconsistent save response without replacing the draft (%j)", async response => {
     const { calls } = await begin([other, fresh], response);
@@ -197,3 +198,50 @@ it("leaves an invalid edit available for correction without checking or rewritin
   expect(calls()).toEqual(["writeSignatures"]);
   expect(screen.queryByRole("button", { name: "Reload saved signatures" })).toBeNull();
 });
+
+it.each([{ accountId: "b" }, { account: "a", accountId: "b" }, { account: "b", accountId: "a" }])(
+  "pauses a foreign initial signature until a read for the same account succeeds (%j)", async identity => {
+    setLocale("en");
+    const foreign = { ...owner, signatures: { revision: 8, newMessage: "Foreign", reply: "Not mine", ...identity } };
+    const reads = [[foreign, other], [foreign, other], [other, owner]];
+    const invoke = vi.fn(async ({ kind }: Record<string, unknown>) => kind === "accounts" ? reads.shift() : []);
+    render(<Mail isolated invoke={invoke as Invoke} />);
+    await screen.findByLabelText("Message body");
+    expect(input("Message body").value).toBe("");
+    open();
+    expect(screen.queryByText(/Not mine|Foreign/)).toBeNull();
+    expect(screen.getByText(/Automatic signatures paused/)).toBeTruthy();
+    await click("Reload saved signatures");
+    expect(screen.queryByRole("region", { name: "Signature preview" })).toBeNull();
+    await click("New draft");
+    expect(input("Message body").value).toBe("");
+    fill("Message body", "Keep my own words");
+    await click("Reload saved signatures");
+    expect(input("Message body").value).toBe("Keep my own words");
+    expect(screen.getByRole("region", { name: "Signature preview" }).textContent).toContain("Original");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await click("New draft");
+    expect(input("Message body").value).toBe("\n\n-- \nOld");
+    expect(invoke.mock.calls.map(([q]) => q.kind)).toEqual(["accounts", "drafts", "accounts", "accounts"]);
+  });
+
+it.each(["mail_signature_conflict", "mail_storage"])(
+  "keeps edits while a %s readback returns another account's signatures", async code => {
+    const foreign = { ...fresh, signatures: { ...saved, account: owner.id, accountId: other.id } };
+    const { calls, reads } = await begin([foreign], new Error(code));
+    await click("Save signatures");
+    expect(input("Reply signature").value).toBe("Current");
+    expect(guarded()).toBe(true);
+    reads.push([fresh]);
+    await click("Reload saved signatures");
+    expect(guarded()).toBe(false);
+    expect(calls()).toEqual(["writeSignatures", "accounts", "accounts"]);
+  });
+
+it.each([{ revision: 2 }, { revision: 2, account: "a", accountId: "a" }])(
+  "accepts matching or omitted ownership without an extra read (%j)", async receipt => {
+    const { calls } = await begin(null, receipt);
+    await click("Save signatures");
+    expect(calls()).toEqual(["writeSignatures"]);
+    expect(guarded()).toBe(false);
+  });
