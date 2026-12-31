@@ -1,6 +1,7 @@
 import { createContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { isImeComposing, t } from "@zicode/studio-sdk";
 import type { Draft } from "./index";
+import { watchDraftFocus } from "./mail-draft-focus";
 
 type Editor = HTMLInputElement | HTMLTextAreaElement;
 type PendingSave = {
@@ -59,19 +60,8 @@ export function useDraftSaveShortcut({ account, active, busy, dirty, needsReview
     }
     const { field } = request;
     if (busy) {
-      // A disabled fieldset can drop focus onto the document. A deliberate move
-      // elsewhere, even if followed by another blur, must win over restoration.
-      if (!field) return;
-      const doc = field.ownerDocument;
-      const moved = () => { request.field = null; };
-      doc.addEventListener("focusin", moved);
-      doc.addEventListener("pointerdown", moved);
-      doc.defaultView?.addEventListener("blur", moved);
-      return () => {
-        doc.removeEventListener("focusin", moved);
-        doc.removeEventListener("pointerdown", moved);
-        doc.defaultView?.removeEventListener("blur", moved);
-      };
+      if (field) return watchDraftFocus(field, () => { request.field = null; });
+      return;
     }
     pending.current = null;
     setStatus(!dirty && edit.id && edit.revision === request.revision + 1 ? "saved" : undefined);

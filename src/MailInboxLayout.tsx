@@ -5,6 +5,7 @@ import { MailPreviewActive } from "./MailAttachments";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import { MailSearchSurface } from "./MailListActions";
+import type { MailPane } from "./index";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string;
   folderVersion?: 1; revision?: string; editable?: boolean; empty?: boolean;
@@ -12,7 +13,7 @@ export type DirectoryEntry = { id: string; name: string; delimiter?: string | nu
 export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
-export const MailDirectoryContext = createContext<{ target: HTMLElement | null; showingFolder: boolean } | undefined>(undefined);
+export const MailDirectoryContext = createContext<{ target: HTMLElement | null; activePane: MailPane } | undefined>(undefined);
 
 function folderIcon(row: DirectoryEntry, provider: DirectoryProvider) {
   if (row.id === "INBOX") return "inbox";
@@ -125,7 +126,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   unreadCount?: number;
 }) {
   const baseId = useId();
-  const showingFolder = useContext(MailDirectoryContext)?.showingFolder ?? true;
+  const showingFolder = (useContext(MailDirectoryContext)?.activePane ?? "inbox") === "inbox";
   const unreadDescription = !inactive && unreadCount !== undefined
     ? t("{count} confirmed unread in loaded messages").replace("{count}", String(unreadCount)) : undefined;
   const collapsed = new Set(collapsedBranches);
@@ -330,6 +331,7 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
       if (compactBack.current?.getClientRects().length) readerPane.current?.focus();
     } else if (focusTarget.current === "messages" && !reading) {
       focusTarget.current = null;
+      if (listPane.current?.closest("[hidden], [inert]")) return;
       const trigger = origin.current;
       if (trigger?.isConnected && !trigger.matches(":disabled")) trigger.focus();
       else listPane.current?.focus();
