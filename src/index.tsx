@@ -58,8 +58,8 @@ function localMailError(reason: unknown) {
   return t(code ? localMailErrors[code] : "Could not access local mail data.");
 }
 
-export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,isolated = false,sampleDraftFile: SampleDraftFile,workspaceActive = true}:{
-  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;isolated?:boolean;
+export function Mail({invoke,transport,gmailTransport,preferencesTransport,navigationTarget,openDefaultBrowserSettings,openMailLink,models,isolated = false,sampleDraftFile: SampleDraftFile,workspaceActive = true}:{
+  invoke:Invoke;transport?:Invoke;gmailTransport?:Invoke;preferencesTransport?:Invoke;navigationTarget?:HTMLElement;workspaceActive?:boolean;isolated?:boolean;models?:{openSettings():void};
   openDefaultBrowserSettings?: () => Promise<void>;
   openMailLink?: (url: string) => Promise<void>;
   sampleDraftFile?: SampleDraftControl;
@@ -595,6 +595,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <div className="ui-toolbar">
         <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           onClick={closeMailSettings}>{t("Back to mail")}</button>
+        {models && <button className="ui-button ui-button--secondary" type="button" onClick={()=>models.openSettings()}>{document.documentElement.lang.startsWith("zh")?"模型设置":"Model settings"}</button>}
         {!isolated && <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           aria-expanded={view === "accounts"} aria-controls={accountSettingsId}
           onClick={toggleAccountManagement}>{t("Manage mail accounts")}</button>}
@@ -732,13 +733,13 @@ function MailLayoutControls({ layout, onChange }: {
 
 export function setupMailApp(invoke:Invoke,transport?:Invoke,gmailTransport?:Invoke,
   batch?: { invoke: Invoke; workspace(): string }, openDefaultBrowserSettings?: () => Promise<void>,
-  openMailLink?: (url: string) => Promise<void>, options: { isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl; sampleDraftFile?: SampleDraftControl } = {}) {
+  openMailLink?: (url: string) => Promise<void>, options: { models?:{openSettings():void}; isolated?: boolean; previewSampleText?: SampleTextPreview; sampleRead?: SampleReadControl; sampleDraftFile?: SampleDraftControl } = {}) {
   let root:Root|null=null;
   let mount:HTMLElement|null=null;
   let navigationTarget:HTMLElement|undefined;
   let active = false;
   function render() {
-    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} isolated={options.isolated} sampleDraftFile={options.sampleDraftFile}/>;
+    const mail = <Mail invoke={invoke} transport={transport} gmailTransport={gmailTransport} preferencesTransport={invoke} navigationTarget={navigationTarget} openDefaultBrowserSettings={openDefaultBrowserSettings} openMailLink={openMailLink} workspaceActive={active} models={options.models} isolated={options.isolated} sampleDraftFile={options.sampleDraftFile}/>;
     const workspace = batch?.workspace();
     const content = workspace && batch
       ? <MailAttachmentBatch key={workspace} invoke={batch.invoke} workspaceActive={active}>{mail}</MailAttachmentBatch> : mail;
