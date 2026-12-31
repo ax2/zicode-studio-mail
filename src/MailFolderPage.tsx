@@ -33,6 +33,12 @@ export function MailFolderPlaceholder({ feedback, retry }: { feedback: InboxFeed
   if (feedback.folderRead === "pending") return <p role="status">{t("Loading…")}</p>;
   return <div>
     <p role="alert">{t("Folder change saved. Could not load local messages.")}</p>
-    <button className="ui-button" type="button" onClick={retry}>{t("Retry local messages")}</button>
+    <button className="ui-button" type="button" onClick={event => {
+      const button = event.currentTarget;
+      if (button.ownerDocument.activeElement === button) {
+        button.closest<HTMLElement>(".mail-inbox-messages")?.focus({ preventScroll: true });
+      }
+      retry();
+    }}>{t("Retry local messages")}</button>
   </div>;
 }

@@ -127,7 +127,11 @@ it.each([false, true])("distinguishes a confirmed deletion from a subsequent cac
   expect(screen.getByText(/Folder change saved/)).toBeTruthy();
   expect(screen.getByLabelText("Folder to edit")).toHaveProperty("value", "");
   expect(screen.queryByText(/No inbox has been saved/)).toBeNull();
+  const list = screen.getByRole("region", { name: "Message list" });
+  const retry = screen.getByRole("button", { name: "Retry local messages" });
+  retry.focus();
   await click("Retry local messages");
+  expect(document.activeElement).toBe(list);
   expect(screen.getByRole("button", { name: "Retry local messages" })).toBeTruthy();
   expect(requests("cachedPage")).toHaveLength(3);
   expect(requests("changeFolderV1")).toHaveLength(1);
@@ -159,7 +163,10 @@ it("keeps the confirmed IMAP path if its first local read fails", async () => {
   expect(screen.getByLabelText("New folder name")).toHaveProperty("value", "");
   expect(screen.queryByText("Editorial calendar")).toBeNull();
   expect(screen.queryByText(/No inbox has been saved/)).toBeNull();
+  const other = screen.getByRole("button", { name: "Manage folders" });
+  other.focus();
   await click("Retry local messages");
+  expect(document.activeElement).toBe(other);
   expect(requests("changeFolderV1")).toHaveLength(1);
   expect(requests("cachedPage").at(-1)).toMatchObject({ folder: "New/Team" });
 });
