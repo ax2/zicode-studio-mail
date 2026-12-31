@@ -1,4 +1,5 @@
-import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
+import { MailFolderEditor } from "./MailFolderEditor";
+import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
@@ -277,6 +278,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       apply(value);
       return true;
     } catch (error) {
+      if (error instanceof UnconfirmedFolderChange) return false;
       if (isCurrent() && kind !== "cachedLabels") {
         const code = gmailErrorCode(error);
         if (kind === "status") {
@@ -495,7 +497,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }
   function refreshLabels(revision?: string, change?: FolderChange) {
     return run("labels", async isCurrent => {
-      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change)
+      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change, labels, true)
         : await invoke<Label[]>({ kind: "labels", accountId: id });
       if (!isCurrent()) return;
       setLabels(items);
@@ -712,7 +714,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === label) refreshFolderNow(); });
         }} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy) && busy !== "background-sync"} unreadCount={loadedUnreadCount(page?.items)}>
-          <MailFolderEditor gmail rows={labels} sample={isolated} save={refreshLabels} />
+          <MailFolderEditor gmail rows={labels} sample={isolated} refreshAvailable={Boolean(isolated || grant.read)} save={refreshLabels} />
           <button className="ui-button" type="button" disabled={!grant.read && !isolated} data-keep-function-area-open onClick={() => void refreshLabels()}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>

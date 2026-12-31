@@ -31,7 +31,7 @@ bun run dev --mode native --port 5182 --strictPort
 
 在当前邮箱目录下展开「管理文件夹」，可新建、重命名或移动自定义文件夹，也可在确认后删除没有子级的空文件夹。离线样例不连接服务商，目录修改只在当前页面有效，刷新页面后重置。Gmail 使用用户标签，移动后保留标签 ID。IMAP 按目录分隔符更新路径。
 
-[文件夹管理接口](https://github.com/ax2/zicode-studio-mail/issues/168)由服务商适配器在 INBOX 返回 `folderVersion: 1`、非空目录快照 `revision` 和分隔符。只对可修改的目录标出 `editable: true`，确认无邮件才返回 `empty: true`。写入使用 `changeFolderV1`、accountId、revision 和 [FolderChange](src/MailFolderEditor.tsx)。宿主必须再次校验账号、权限、版本、父级、系统目录、同名冲突和删除前空目录状态，成功后返回 accountId、previous 和最新完整目录 directories。旧宿主不会收到写请求。
+[文件夹管理接口](https://github.com/ax2/zicode-studio-mail/issues/168)由服务商适配器在 INBOX 返回 `folderVersion: 1`、非空目录快照 `revision` 和分隔符。只对可修改的目录标出 `editable: true`，确认无邮件才返回 `empty: true`。写入使用 `changeFolderV1`、accountId、revision 和 [FolderChange](src/mail-folder-change.ts)。宿主必须再次校验账号、权限、版本、父级、系统目录、同名冲突和删除前空目录状态，成功后返回 accountId、previous 和最新完整目录 directories。客户端按完整路径核对目的地，IMAP 使用目录 id，Gmail 使用标签 name 且移动和改名保留原 id。重命名或移动子树时一并核对子级。只有版本变化、没有对应结果时保留旧清单和输入，用户可刷新核对，不自动重发。旧宿主不会收到写请求。
 
 在搜索中选择一个账号，按发件人、文件夹和日期筛选后可保存为视图。比如在阿里邮箱选择 Archive，发件人填 Lin，保存并运行后应只看到 Archived note。视图不保存关键词。可按账号重命名或删除视图，原邮件不受影响。另一窗口先更名时，原来的删除确认会失效。如果自己也在更名，输入的名称会保留，核对新名称后可以再次保存。原生模式重启后可复用，内存模式刷新后清空。
 

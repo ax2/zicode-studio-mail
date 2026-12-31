@@ -1,36 +1,13 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { DirectoryEntry } from "./MailInboxLayout";
-import type { Invoke } from "./index";
+import { directoryRevision, editableFolder, folderPath, folderSeparator, planFolderChange, type FolderChange } from "./mail-folder-change";
 
-export type FolderChange =
-  | { kind: "create"; name: string; parent: string | null }
-  | { kind: "rename"; id: string; name: string }
-  | { kind: "move"; id: string; parent: string | null }
-  | { kind: "delete"; id: string };
-
-export function directoryRevision(rows: DirectoryEntry[]) {
-  const inbox = rows.find(row => row.id === "INBOX");
-  return inbox?.folderVersion === 1 && typeof inbox.revision === "string" ? inbox.revision : "";
-}
-
-export async function changeFolder<T extends DirectoryEntry>(invoke: Invoke, accountId: string,
-  revision: string, change: FolderChange) {
-  const reply = await invoke<{ accountId: string; previous: string; directories: T[] }>({
-    kind: "changeFolderV1", accountId, revision, change,
-  });
-  const rows = reply?.directories;
-  if (reply?.accountId !== accountId || reply.previous !== revision || !Array.isArray(rows) ||
-      rows.some(row => !row?.id || typeof row.name !== "string") || new Set(rows.map(row => row.id)).size !== rows.length ||
-      !directoryRevision(rows) || directoryRevision(rows) === revision ||
-      (change.kind === "delete" && rows.some(row => row.id === change.id))) throw Error("mail_directory_changed");
-  return rows;
-}
-
-export function MailFolderEditor({ rows, gmail, sample, save }: {
+export function MailFolderEditor({ rows, gmail = false, sample, refreshAvailable = true, save }: {
   rows: DirectoryEntry[];
   gmail?: boolean;
   sample?: boolean;
+  refreshAvailable?: boolean;
   save: (revision: string, change: FolderChange) => Promise<boolean>;
 }) {
   const revision = directoryRevision(rows);
@@ -41,20 +18,28 @@ export function MailFolderEditor({ rows, gmail, sample, save }: {
   const [parent, setParent] = useState("");
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
-  const folders = rows.filter(row => row.id !== "INBOX" && row.editable === true &&
-    !row.specialUse && (!gmail || row.type === "user"));
+  const hintId = useId();
+  const folders = rows.filter(row => editableFolder(row, gmail));
   const source = action === "create" ? undefined : folders.find(row => row.id === id);
-  const separator = gmail ? "/" : rows.find(row => row.id === "INBOX")?.delimiter;
-  const path = (row: DirectoryEntry) => gmail ? row.name : row.id;
-  const descendant = (row: DirectoryEntry) => Boolean(source && separator && path(row).startsWith(path(source) + separator));
-  const parents = folders.filter(row => row !== source && !descendant(row));
+  const separator = folderSeparator(rows, gmail);
+  const parents = separator ? folders.filter(row => !source || (row !== source &&
+    !folderPath(row, gmail).startsWith(folderPath(source, gmail) + separator))) : [];
   const naming = action === "create" || action === "rename";
   const placing = action === "create" || action === "move";
   const trimmed = name.trim();
-  const invalidName = !trimmed || Boolean(separator && trimmed.includes(separator)) || /[\x00-\x1f\x7f]/.test(trimmed);
-  const blocked = (action !== "create" && !source) || (naming && invalidName) ||
-    (placing && parent !== "" && !parents.some(row => row.id === parent)) ||
-    (action === "delete" && (source?.empty !== true || rows.some(descendant)));
+  const change: FolderChange = action === "create" ? { kind: action, name: trimmed, parent: parent || null }
+    : action === "rename" ? { kind: action, id, name: trimmed }
+    : action === "move" ? { kind: action, id, parent: parent || null }
+    : { kind: action, id };
+  const plan = planFolderChange(rows, gmail, change);
+  const blocked = typeof plan !== "function";
+  const missingParent = placing && parent !== "" && !parents.some(row => row.id === parent);
+  const hint = missingParent ? t("The previous parent folder is unavailable. Choose another location.")
+    : plan === "duplicate" ? t("A folder with this name already exists here.")
+    : plan === "unchanged" ? (naming ? t("Enter a different folder name.") : t("Choose a different parent folder."))
+    : plan === "name" && trimmed ? t("Folder names cannot contain control characters or the folder separator.")
+    : action === "delete" && source && blocked ? t("Only verified empty folders without subfolders can be deleted.") : "";
+  const feedback = hint ? { "aria-describedby": hintId, "aria-invalid": true } : {};
 
   function reset() {
     setId("");
@@ -69,10 +54,6 @@ export function MailFolderEditor({ rows, gmail, sample, save }: {
       if (action === "delete" && (!source ||
         await window.confirm(t("Delete empty folder “{name}”?").replace("{name}", () => source.name)) !== true)) return;
       if (!trigger.isConnected || trigger.matches(":disabled") || trigger.closest("[hidden], .plugin-surface-hidden")) return;
-      const change: FolderChange = action === "create" ? { kind: action, name: trimmed, parent: parent || null }
-        : action === "rename" ? { kind: action, id, name: trimmed }
-        : action === "move" ? { kind: action, id, parent: parent || null }
-        : { kind: action, id };
       if (await save(revision, change)) reset();
       else setFailed(true);
     } catch {
@@ -100,26 +81,31 @@ export function MailFolderEditor({ rows, gmail, sample, save }: {
           </select>
         </label>
         {action !== "create" && <label>{t("Folder to edit")}
-          <select className="ui-select" value={source?.id ?? ""} onChange={event => { reset(); setId(event.target.value); }}>
+          <select className="ui-select" value={source?.id ?? ""} {...(action === "delete" ? feedback : {})} onChange={event => { reset(); setId(event.target.value); }}>
             <option disabled value="">{t("Select a folder")}</option>
             {folders.map(row => <option key={row.id} value={row.id} translate="no">{row.name}</option>)}
           </select>
         </label>}
         {naming && <label>{t("New folder name")}
-          <input className="ui-input" value={name} maxLength={128} onChange={event => setName(event.target.value)} />
+          <input className="ui-input" value={name} maxLength={128} {...(missingParent ? {} : feedback)}
+            onChange={event => { setFailed(false); setName(event.target.value); }} />
         </label>}
-        {placing && separator && <label>{t("Parent folder")}
-          <select className="ui-select" value={parent} onChange={event => setParent(event.target.value)}>
+        {placing && (separator || missingParent) && <label>{t("Parent folder")}
+          <select className="ui-select" value={parent} {...(naming && !missingParent ? {} : feedback)}
+            onChange={event => { setFailed(false); setParent(event.target.value); }}>
+            {missingParent && <option disabled value={parent}>{t("Select a folder")}</option>}
             <option value="">{t("Top level")}</option>
             {parents.map(row => <option key={row.id} value={row.id} translate="no">{row.name}</option>)}
           </select>
         </label>}
-        {action === "delete" && source && blocked && <small>{t("Only verified empty folders without subfolders can be deleted.")}</small>}
+        {hint && <small id={hintId} role="status">{hint}</small>}
         <button key={JSON.stringify([revision, action, id])} type="button" className="ui-button" disabled={blocked}
           onClick={event => void submit(event.currentTarget)}>
           {t(action === "delete" ? "Delete folder" : "Save folder")}
         </button>
-        {failed && <p role="alert">{t("Folder change not confirmed. Refresh and check the name and destination before retrying.")}</p>}
+        {failed && !hint && <p role="alert">{refreshAvailable
+          ? t("Folder change not confirmed. Refresh and check the name and destination before retrying.")
+          : t("Folder change not confirmed. Check the name and destination with your mail provider before retrying.")}</p>}
       </div>)}
   </div>;
 }
