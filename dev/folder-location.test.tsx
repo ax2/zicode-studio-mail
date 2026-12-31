@@ -50,8 +50,17 @@ async function open(gmail: boolean, mode: "normal" | "stale" | "unreadable" | Pr
     }
     // Give the new IMAP path the same UID and UIDVALIDITY but different mail.
     if (!gmail && (q.kind === "cachedPage" || q.kind === "cachedBody")) {
-      if (q.folder === current) return api({ ...q, folder: "INBOX" });
-      if (q.folder === "Mail/Work/Team") return api({ ...q, folder: "Archive" });
+      const source = q.folder === current ? "INBOX" : q.folder === "Mail/Work/Team" ? "Archive" : null;
+      if (source) {
+        // Borrow the sample content, keeping its identity in the requested test folder.
+        const query = { ...q, folder: source };
+        if (q.kind === "cachedPage") {
+          const page = await api<{ messages: object[] }>(query);
+          return { ...page, messages: page.messages.map(item => ({ ...item, folder: q.folder })) };
+        }
+        const body = await api<{ summary: object } | null>(query);
+        return body && { ...body, folder: q.folder, summary: { ...body.summary, folder: q.folder } };
+      }
     }
     return api(q);
   });
