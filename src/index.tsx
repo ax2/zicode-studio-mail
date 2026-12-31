@@ -25,7 +25,7 @@ import {MailDelivery} from "./MailDelivery";
 import { DraftRecoveryAutoFocus, useDraftSaveShortcut } from "./use-draft-save-shortcut";
 import { MailDraftList } from "./MailDraftList";
 import { MailDraftAttachments, SampleDraftFiles, type DraftAttachmentChange, type SampleDraftControl } from "./MailDraftAttachments";
-import { type AttachmentRefresh, attachmentWarning } from "./mail-draft-attachment-check";
+import { type AttachmentRefresh, reviewAttachmentChange } from "./mail-draft-attachment-check";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
 import { MailAccountTree } from "./MailAccountTree";
 import { MailStars } from "./MailStars";
@@ -449,12 +449,12 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     try {
       const rows = await readDrafts(invoke, target.account);
       if (!isCurrent()) return;
-      const draft = rows.find(row => row.id === target.id);
-      if (draft && draft.revision < target.revision) throw Error("mail_conflict");
+      const result = reviewAttachmentChange(target, edit, rows);
       setDrafts(rows);
-      setEdit(draft ?? blank());
+      setEdit(result.draft);
+      setDraftState(result.state);
       setAttachmentRefresh(null);
-      setAttachmentNotice(attachmentWarning(target, edit, draft));
+      setAttachmentNotice(result.notice);
     } catch {
       if (isCurrent()) setAttachmentRefresh(target);
     }
