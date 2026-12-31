@@ -1,5 +1,6 @@
 import type { DirectoryEntry } from "./MailInboxLayout";
 import type { Invoke } from "./index";
+import { validDirectory } from "./mail-directory-read";
 
 export type FolderChange =
   | { kind: "create"; name: string; parent: string | null }
@@ -98,9 +99,8 @@ export async function changeFolder<T extends DirectoryEntry>(invoke: Invoke, acc
     kind: "changeFolderV1", accountId, revision, change,
   });
   const rows = reply?.directories;
-  if (reply?.accountId !== accountId || reply.previous !== revision || !Array.isArray(rows) ||
-      rows.some(row => typeof row?.id !== "string" || !row.id || typeof row.name !== "string" || !row.name) ||
-      new Set(rows.map(row => row.id)).size !== rows.length ||
+  if (reply?.accountId !== accountId || ("account" in reply && reply.account !== accountId) ||
+      reply.previous !== revision || !validDirectory(rows, accountId) ||
       !directoryRevision(rows) || directoryRevision(rows) === revision) throw new UnconfirmedFolderChange();
   const moved = confirmChange(rows);
   if (!moved) throw new UnconfirmedFolderChange();

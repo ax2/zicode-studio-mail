@@ -4,6 +4,7 @@ import { isImeComposing } from "@zicode/studio-sdk";
 import { t } from "@zicode/studio-sdk";
 import { MailActionIcon } from "./MailActionIcon";
 import { type MailAccount, type MailConnection, mailConnectionCopy, providerName, readConnection } from "./MailAccountManagement";
+import { readMailDirectory } from "./mail-directory-read";
 import { type DirectoryEntry, MailboxDirectory, MailDirectoryContext } from "./MailInboxLayout";
 import { defaultDirectory, type MailDirectoryChange } from "./mail-directory-state";
 import type { Invoke, MailPane } from "./index";
@@ -49,7 +50,7 @@ function CachedAccountFolders({ account, provider, invoke, blocked, onSelect, on
   useEffect(() => {
     let live = true;
     const kind = provider === "gmail" ? "cachedLabels" : "cachedFolders";
-    void invoke<DirectoryEntry[] | null>({ kind, accountId: account.id }).then(rows => {
+    void readMailDirectory(invoke, account.id, kind).then(rows => {
       if (live) setResult({ invoke, retry, entries: rows ?? [] });
     }, () => {
       if (live) setResult({ invoke, retry, entries: null });
