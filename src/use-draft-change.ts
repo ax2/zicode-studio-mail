@@ -10,6 +10,11 @@ type Editor = {
   setDraftState: (state: DraftState) => void;
 };
 
+// A text copy has no saved identity, attachment or reply relationship.
+export function draftTextCopy({ recipient, subject, body }: Draft): Draft {
+  return { revision: 0, recipient, subject, body };
+}
+
 export function sameDraftText(left: Draft, right: Draft) {
   return left.recipient === right.recipient && left.subject === right.subject && left.body === right.body;
 }

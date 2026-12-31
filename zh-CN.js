@@ -331,7 +331,6 @@ export default {
   "This email has no plain-text body. Remote content is not loaded.": "这封邮件没有纯文本正文。未加载远程内容。",
   "Delivery is unknown. Check Gmail Sent before composing another copy. Studio will not resend this revision.": "投递结果未知。请先检查 Gmail 的“已发送”再决定是否另写一封；Studio 不会重投此版本。",
   "Add attachment": "添加附件",
-  "This draft is no longer available. Check saved drafts.": "找不到这份草稿，请核对已保存的草稿。",
   "The attachment is still in the latest draft. Check the file before removing it.": "最新草稿中仍有这个附件。请核对文件后再移除。",
   "The attachment was not added. Review the latest draft before trying again.": "附件未添加。请核对最新草稿后再试。",
   "Could not confirm which attachment was added. Check the latest draft.": "无法确认添加的是哪个附件。请核对最新草稿。",

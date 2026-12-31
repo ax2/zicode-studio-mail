@@ -10,14 +10,18 @@ export type ViewAction = { kind: "list" } | { kind: "save"; name: string; filter
 
 export async function requestViews(invoke: Invoke, account: string, previous: ViewList,
   action: ViewAction, isCurrent: () => boolean, checkOnly = false) {
+  // Older hosts omit the owner. Check every supplied field before using even one view.
+  const belongsToAccount = (value: object) =>
+    (!("account" in value) || value.account === account) && (!("accountId" in value) || value.accountId === account);
+
   async function send(action: ViewAction) {
     const result = await invoke<ViewList>({ kind: "searchViews", account, action });
     const ids = new Set<string>();
     const names = new Set<string>();
-    if (!Array.isArray(result?.views) || ("account" in result && result.account !== account)) throw Error("mail_storage");
+    if (!Array.isArray(result?.views) || !belongsToAccount(result)) throw Error("mail_storage");
     for (const row of result.views) {
       if (typeof row?.id !== "string" || !row.id.trim() || ids.has(row.id) || typeof row.name !== "string" ||
-        ("account" in row && row.account !== account) || names.has(row.name) ||
+        !belongsToAccount(row) || names.has(row.name) ||
         !row.name.trim() || !row.filters || ![row.filters.sender, row.filters.folder, row.filters.start, row.filters.end]
           .every(field => typeof field === "string")) throw Error("mail_storage");
       ids.add(row.id);
