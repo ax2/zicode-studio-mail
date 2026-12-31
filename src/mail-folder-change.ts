@@ -30,7 +30,7 @@ export function folderPath(row: DirectoryEntry, gmail: boolean) {
 }
 
 const key = (path: string) => path.normalize("NFC").toLowerCase();
-type Plan = "invalid" | "name" | "duplicate" | "unchanged" | ((next: DirectoryEntry[]) => boolean);
+type Plan = "invalid" | "name" | "duplicate" | "unchanged" | ((next: DirectoryEntry[]) => Map<string, string> | false);
 
 // Use the same destination to validate the form and check what the host actually changed.
 export function planFolderChange(rows: DirectoryEntry[], gmail: boolean, change: FolderChange): Plan {
@@ -47,7 +47,10 @@ export function planFolderChange(rows: DirectoryEntry[], gmail: boolean, change:
   };
   if (change.kind === "delete") {
     if (source?.empty !== true || rows.some(nested)) return "invalid";
-    return next => retained(next) && !next.some(row => row.id === change.id || key(path(row)) === key(from) || nested(row));
+    return next => {
+      if (!retained(next) || next.some(row => row.id === change.id || key(path(row)) === key(from) || nested(row))) return false;
+      return new Map<string, string>();
+    };
   }
   const cut = separator ? from.lastIndexOf(separator) : -1;
   const prefix = cut < 0 ? "" : from.slice(0, cut + separator.length);
@@ -70,12 +73,15 @@ export function planFolderChange(rows: DirectoryEntry[], gmail: boolean, change:
     if (from && next.some(row => path(row) === from || nested(row))) return false;
     const expected = new Set([...destinations.keys()].map(key));
     if (!retained(next) || next.filter(row => expected.has(key(path(row)))).length !== destinations.size) return false;
+    // Only publish the old-to-new identity map once the entire subtree is confirmed.
+    const moved = new Map<string, string>();
     for (const [destination, previous] of destinations) {
       const row = byPath.get(destination);
       if (!row || !editableFolder(row, gmail)) return false;
       if (gmail && (previous ? row.id !== previous.id : rows.some(old => old.id === row.id))) return false;
+      if (previous) moved.set(previous.id, row.id);
     }
-    return true;
+    return moved;
   };
 }
 
@@ -86,8 +92,8 @@ export class UnconfirmedFolderChange extends Error {
 
 export async function changeFolder<T extends DirectoryEntry>(invoke: Invoke, accountId: string,
   revision: string, change: FolderChange, before: T[], gmail = false) {
-  const matches = planFolderChange(before, gmail, change);
-  if (!revision || directoryRevision(before) !== revision || typeof matches !== "function") throw new UnconfirmedFolderChange();
+  const confirmChange = planFolderChange(before, gmail, change);
+  if (!revision || directoryRevision(before) !== revision || typeof confirmChange !== "function") throw new UnconfirmedFolderChange();
   const reply = await invoke<{ accountId: string; previous: string; directories: T[] }>({
     kind: "changeFolderV1", accountId, revision, change,
   });
@@ -95,6 +101,8 @@ export async function changeFolder<T extends DirectoryEntry>(invoke: Invoke, acc
   if (reply?.accountId !== accountId || reply.previous !== revision || !Array.isArray(rows) ||
       rows.some(row => typeof row?.id !== "string" || !row.id || typeof row.name !== "string" || !row.name) ||
       new Set(rows.map(row => row.id)).size !== rows.length ||
-      !directoryRevision(rows) || directoryRevision(rows) === revision || !matches(rows)) throw new UnconfirmedFolderChange();
-  return rows;
+      !directoryRevision(rows) || directoryRevision(rows) === revision) throw new UnconfirmedFolderChange();
+  const moved = confirmChange(rows);
+  if (!moved) throw new UnconfirmedFolderChange();
+  return { rows, moved };
 }

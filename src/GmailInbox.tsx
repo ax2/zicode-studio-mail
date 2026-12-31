@@ -1,4 +1,5 @@
 import { MailFolderEditor } from "./MailFolderEditor";
+import { folderPageReader, type InboxFeedback, MailFolderPlaceholder } from "./MailFolderPage";
 import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
@@ -15,7 +16,7 @@ import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
 import { useMailListFilters } from "./use-mail-list-filters";
-import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
+import { directoryAfterChange, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -136,7 +137,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }, [body]);
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
   const [replyRefresh,setReplyRefresh]=useState(false);
-  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<string | { draft: string }>("");
+  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<InboxFeedback>("");
   const notice = typeof feedback === "string" ? feedback : "";
   const [pageRecovery, setPageRecovery] = useState<{ cursor: string; next: "refresh" | "cache" } | null>(null);
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
@@ -495,23 +496,26 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       setCachedLabelsFailed(false);
     });
   }
+  const readFolderPage = folderPageReader<Page>(invoke, id, "gmail", pageSize, setPage, setNotice);
   function refreshLabels(revision?: string, change?: FolderChange) {
     return run("labels", async isCurrent => {
-      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change, labels, true)
-        : await invoke<Label[]>({ kind: "labels", accountId: id });
+      const { rows, moved } = revision && change ? await changeFolder<Label>(invoke, id, revision, change, labels, true)
+        : { rows: await invoke<Label[]>({ kind: "labels", accountId: id }), moved: undefined };
       if (!isCurrent()) return;
-      setLabels(items);
+      setLabels(rows);
       setCachedLabelsFailed(false);
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
-      if (label === "INBOX" || items.some(item => item.id === label)) return;
-      setLabel("INBOX");
+      const next = directoryAfterChange(rows, "gmail", label, collapsedBranches, moved);
+      if (next.collapsed) onCollapsedChange?.(next.collapsed);
+      if (next.current === label) return;
+      setLabel(next.current);
       setPage(null);
       setMessage(null);
       setBody(null);
       setReplyRefresh(false);
       setServerPage(false);
-      const inbox = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: "INBOX", cursor: null, limit: pageSize });
-      if (isCurrent()) setPage(inbox);
+      setLocalBodyFailed(false);
+      await readFolderPage(next.current, isCurrent, Boolean(change));
     }, () => {});
   }
   function acceptFreshBody(messageId: string, fresh: Body) {
@@ -738,7 +742,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
             }}>{t(recoverPage === "refresh" ? "Refresh this Gmail label" :
               recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
-          </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
+          </>:<MailFolderPlaceholder feedback={feedback}
+            retry={() => void run("labels", isCurrent => readFolderPage(label, isCurrent, true), () => {})} />}
         </>}
         reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
              <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
@@ -770,7 +775,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                  void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
                }} />
              </MailDraftActions>}
-             {typeof feedback !== "string" && <MailDraftWarning message={feedback.draft} />}
+             {typeof feedback !== "string" && "draft" in feedback && <MailDraftWarning message={feedback.draft} />}
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
         </article>}
       />

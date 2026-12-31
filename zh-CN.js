@@ -184,6 +184,8 @@ export default {
   "Move to": "移至",
   "Manage folders": "管理文件夹",
   "Folder action": "文件夹操作",
+  "Folder change saved. Could not load local messages.": "文件夹修改已保存，未能读取本机邮件。",
+  "Retry local messages": "重新读取本机邮件",
   "Create folder": "新建文件夹",
   "Rename folder": "重命名文件夹",
   "Move folder": "移动文件夹",
