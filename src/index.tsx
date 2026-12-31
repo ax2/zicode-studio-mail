@@ -124,7 +124,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
     const next = updateDirectoryPreference(binding, id, change, clearedGeneration);
     setAccounts(rows => rows.map(row => row.id === id ? { ...row, directory: next } : row));
   }, [account]);
-  const setLabel = useCallback((current: string) => changeDirectory({ current }), [changeDirectory]);
+  const setLabel = useCallback((current: string, collapsed?: readonly string[]) =>
+    changeDirectory(collapsed ? { current, collapsed } : { current }), [changeDirectory]);
   const setCollapsedBranches = useCallback((collapsed: readonly string[]) => changeDirectory({ collapsed }), [changeDirectory]);
   const resetDirectory = useCallback((generation?: number | null) => changeDirectory({}, generation ?? null), [changeDirectory]);
   const [gmailAuthorizations, setGmailAuthorizations] = useState(() => new Map<string, GmailAuthorization>());

@@ -17,7 +17,7 @@ it.each([false, true])("validates the entire folder tree for a sample provider (
   let rows = await read();
   const initial = directoryRevision(rows);
   async function change(action: FolderChange) {
-    rows = await changeFolder(transport, account, directoryRevision(rows), action, rows, gmail);
+    rows = (await changeFolder(transport, account, directoryRevision(rows), action, rows, gmail)).rows;
     expect(await read()).toEqual(rows);
   }
   const id = (name: string) => rows.find(row => row.name === name)!.id;

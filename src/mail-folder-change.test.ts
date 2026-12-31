@@ -18,7 +18,9 @@ it("accepts an IMAP subtree move only when both paths change and the rest of the
     await expect(changeFolder(request(rows), "a", "one", change, before)).rejects.toThrow("mail_directory_changed");
   }
   const invoke = request(result);
-  expect(await changeFolder(invoke, "a", "one", change, before)).toEqual(result);
+  expect(await changeFolder(invoke, "a", "one", change, before)).toEqual({
+    rows: result, moved: new Map([["Work", "Plans.Work"], ["Work.Team", "Plans.Work.Team"]]),
+  });
   expect(invoke.mock.calls).toEqual([[{ kind: "changeFolderV1", accountId: "a", revision: "one", change }]]);
 });
 
@@ -30,7 +32,9 @@ it("preserves Gmail label identities and rejects ambiguous paths", async () => {
     [next, folder("Blue", "x"), folder("Blue/Notes", "c")], result.concat(folder("blue", "extra"))]) {
     await expect(changeFolder(request(rows), "a", "one", rename, before, true)).rejects.toThrow("mail_directory_changed");
   }
-  expect(await changeFolder(request(result), "a", "one", rename, before, true)).toEqual(result);
+  expect(await changeFolder(request(result), "a", "one", rename, before, true)).toEqual({
+    rows: result, moved: new Map([["p", "p"], ["c", "c"]]),
+  });
 });
 
 it("will not mistake missing unrelated folders or a reused label for a confirmed deletion or creation", async () => {

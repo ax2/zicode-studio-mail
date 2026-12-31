@@ -90,6 +90,25 @@ function buildDirectoryTree(options: DirectoryEntry[], provider: DirectoryProvid
   return { roots, parents };
 }
 
+function revealFolder(id: string, parents: Map<string, string>, collapsed: Set<string>) {
+  let parent = parents.get(id);
+  while (parent) {
+    collapsed.delete(parent);
+    parent = parents.get(parent);
+  }
+}
+
+export function directoryAfterChange(rows: DirectoryEntry[], provider: DirectoryProvider, current: string,
+  collapsed: readonly string[] = [], moved?: ReadonlyMap<string, string>) {
+  const destination = moved?.get(current);
+  const selected = destination ?? (rows.some(row => row.id === current) ? current : "INBOX");
+  if (!moved?.size || !collapsed.length) return { current: selected };
+  const next = new Set(collapsed.map(id => moved.get(id) ?? id));
+  if (destination) revealFolder(destination, buildDirectoryTree(rows, provider).parents, next);
+  const changed = next.size !== collapsed.length || collapsed.some(id => !next.has(id));
+  return { current: selected, collapsed: changed ? [...next] : undefined };
+}
+
 export function MailboxDirectory({ directories, provider, current, label, onSelect, keepCurrent,
   collapsedBranches, onCollapsedChange, children, disabled, inactive, unreadCount }: {
   directories: DirectoryEntry[];
@@ -112,6 +131,23 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   const collapsed = new Set(collapsedBranches);
   const byId = new Map(directories.map(row => [row.id, row]));
   const inbox = byId.get("INBOX");
+  const revision = inbox?.revision;
+  const name = byId.get(current)?.name;
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const previous = useRef({ revision, current, name });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { revision, current, name };
+    if (!revision || !before.revision || before.revision === revision ||
+        (before.current === current && before.name === name)) return;
+    // The editor can fill the entire directory pane. Leave keyboard focus where the user put it.
+    const target = selectedButton.current;
+    if (!target || target.closest("[hidden], .plugin-surface-hidden")) return;
+    const doc = target.ownerDocument;
+    if (doc.activeElement === doc.body || doc.activeElement === target) {
+      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [revision, current, name]);
   // Both providers have a protocol-defined Inbox, including before directory sync.
   if (inbox || !inactive) {
     byId.set("INBOX", { ...inbox, id: "INBOX", name: t("Inbox") });
@@ -131,11 +167,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   }
   function chooseFolder(id: string) {
     const next = new Set(collapsed);
-    let parent = parents.get(id);
-    while (parent) {
-      next.delete(parent);
-      parent = parents.get(parent);
-    }
+    revealFolder(id, parents, next);
     const expandedBranches = next.size !== collapsed.size ? [...next] : undefined;
     if (expandedBranches && !inactive) onCollapsedChange?.(expandedBranches);
     onSelect(id, expandedBranches);
@@ -166,6 +198,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             data-keep-function-area-open={inactive || undefined}
             aria-label={caption === row.name ? undefined : folderLabel(row)}
             aria-description={current === row.id ? unreadDescription : undefined}
+            ref={showingFolder && !inactive && current === row.id ? selectedButton : undefined}
             aria-current={showingFolder && !inactive && current === row.id ? "page" : undefined}
             onClick={() => chooseFolder(row.id)}
           >
