@@ -72,11 +72,12 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
 }) {
   const [items, setItems] = useState<Item[]>([]);
   const [review, setReview] = useState<Review>();
-  const [error, setError] = useState("");
+  const [warning, setWarning] = useState<{ text: string; accounts: Set<string> }>();
   const { source, busy, begin } = useAttachmentBatchSource(invoke, items, review?.items, account => {
     setItems(previous => previous.filter(item => item.message.accountId !== account));
     setReview(undefined);
-    setError("");
+    // Attachments added after a failed preview did not cause its warning.
+    setWarning(previous => previous?.accounts.has(account) ? undefined : previous);
   });
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -86,7 +87,7 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
     // Retire only the queue. Remounting its children would discard an open editor.
     setItems(previous => previous.length ? [] : previous);
     setReview(undefined);
-    setError("");
+    setWarning(undefined);
   }, [invoke]);
 
   useEffect(() => {
@@ -100,7 +101,7 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
     const snapshot = replace ? replace.items.filter((_, i) => needsSave(replace, i)) : items;
     if (!snapshot.length) return;
     const task = begin();
-    setError("");
+    setWarning(undefined);
     try {
       const plan = await source.invoke<BatchPlan | null>({
         kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
@@ -126,7 +127,7 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
     } catch (reason) {
       if (!task.current()) return;
       if (replace) setReview({ ...replace, error: batchError(reason) });
-      else setError(batchError(reason));
+      else setWarning({ text: batchError(reason), accounts: new Set(snapshot.map(item => item.message.accountId)) });
     } finally {
       task.finish();
     }
@@ -204,16 +205,16 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
   function remove(selection: string) {
     if (!source.active || source.locked || source.batchId) return;
     setItems(previous => previous.filter(item => item.selection !== selection));
-    if (items.length === 1) setError("");
+    if (items.length === 1) setWarning(undefined);
   }
 
-  const recovery = workspaceActive && error && items.length > 0 ? <MailAttachmentQueueRecovery error={error} items={items}
-    onRemove={remove} onRetry={() => void prepare()} onDismiss={() => setError("")} /> : null;
+  const recovery = workspaceActive && warning && items.length > 0 ? <MailAttachmentQueueRecovery error={warning.text} items={items}
+    onRemove={remove} onRetry={() => void prepare()} onDismiss={() => setWarning(undefined)} /> : null;
   return <QueueContext.Provider value={{
     items, busy: busy || Boolean(review), limit: LIMIT, recovery,
     toggle: item => {
       if (!source.active || source.locked || source.batchId) return;
-      if (!items.length) setError("");
+      if (!items.length) setWarning(undefined);
       setItems(previous => previous.some(existing => existing.selection === item.selection)
         ? previous.filter(existing => existing.selection !== item.selection)
         : previous.length < LIMIT ? [...previous, item] : previous);

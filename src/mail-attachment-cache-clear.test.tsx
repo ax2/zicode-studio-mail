@@ -69,6 +69,26 @@ it("keeps unrelated selections and the editor, and forgets the last attachment a
   expect(download).not.toHaveBeenCalled();
 });
 
+it("keeps the failed preview editable when clearing an account added after the failure", async () => {
+  const { prepare, download } = setup();
+  click("Remove attachment from queue a.txt");
+  prepare.mockRejectedValueOnce(Error("mail_attachment_changed"));
+  review(2);
+  await screen.findByRole("alert");
+  click("Queue attachment a.txt");
+  click("Edit queue (3)");
+  clear("a");
+  expect(screen.getByRole("alert").textContent).toContain("inbox changed");
+  const dialog = screen.getByRole("dialog", { name: "Manage queued attachments (2)" });
+  expect(dialog.textContent).not.toContain("Old account");
+  expect(prepare).toHaveBeenCalledTimes(1);
+  click("Done");
+  click("Choose folder");
+  await screen.findByRole("dialog", { name: "Preview attachment filenames" });
+  expect(prepare).toHaveBeenLastCalledWith(["first.txt", "last.txt"]);
+  expect(download).not.toHaveBeenCalled();
+});
+
 it.each(["prepare", "preview", "commit", "download"])("retires only a matching plan during %s", async phase => {
   const { batch, prepare, commit, download } = setup();
   const pending = deferred();

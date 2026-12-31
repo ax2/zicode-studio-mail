@@ -3,6 +3,8 @@ import { setLocale } from "@zicode/studio-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type Draft, type Invoke, Mail } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
+import { MailAttachmentBatch } from "./MailAttachmentBatch";
+import { MailAttachments } from "./MailAttachments";
 
 const first = "shared@example.test (Gmail)";
 const second = "peer@example.test (Gmail)";
@@ -239,6 +241,38 @@ it("disconnects either provider with the chosen cache policy and keeps drafts an
   expect(await accountRow(alibaba).findByText("Client password saved")).toBeTruthy();
   expect(accountRow(first).getByText("Mail authorization required")).toBeTruthy();
 });
+
+it.each(["Disconnect and keep cache", "Disconnect and clear cache", "Remove account"])(
+  "updates a failed attachment queue through account settings after %s", async action => {
+    const mail = fixture();
+    const keep = action === "Disconnect and keep cache";
+    const batch = vi.fn().mockRejectedValueOnce(Error("mail_attachment_changed")).mockResolvedValue(null);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const ids = ["gmail-a", "ali-a"];
+    render(<MailAttachmentBatch invoke={batch}>
+      <Mail {...mail.props} />
+      {ids.map(accountId => <MailAttachments key={accountId}
+        message={accountId === "ali-a" ? { accountId, uidValidity: 7, uid: 42 } : { accountId, id: "42" }}
+        invoke={mail.props.transport} items={[{ id: 1, name: "same.txt", size: 5, selection: accountId }]} />)}
+    </MailAttachmentBatch>);
+    await screen.findByRole("button", { name: "gmail-b draft" });
+    for (const button of screen.getAllByRole("button", { name: "Queue attachment same.txt" })) fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Review queued attachments (2)" }));
+    await screen.findByRole("button", { name: "Edit queue (2)" });
+    await manage();
+    const row = accountRow(first);
+    openOptions(row, "Disconnect or remove account");
+    await act(async () => { fireEvent.click(row.getByRole("button", { name: action })); });
+    expect(mail.cache.has("gmail-a")).toBe(keep);
+    fireEvent.click(screen.getByRole("button", { name: "Back to mail" }));
+    expect(!!screen.queryByRole("button", { name: /Edit queue/ })).toBe(keep);
+    expect(batch).toHaveBeenCalledTimes(1);
+    const retry = keep ? "Choose folder" : "Review queued attachments (1)";
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: retry })); });
+    expect(batch).toHaveBeenLastCalledWith({ kind: "prepare",
+      items: (keep ? ids : ["ali-a"]).map(selection => ({ name: "same.txt", selection })) });
+    expect(mail.provider.mock.calls.some(([r]) => r.kind === "downloadAttachment")).toBe(false);
+  });
 
 it("cancels account removal before disconnecting when a signature edit is kept", async () => {
   const mail = fixture();
