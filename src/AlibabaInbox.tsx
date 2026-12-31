@@ -1,4 +1,5 @@
 import { MailFolderEditor } from "./MailFolderEditor";
+import { folderPageReader, type InboxFeedback, MailFolderPlaceholder } from "./MailFolderPage";
 import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
@@ -15,7 +16,7 @@ import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
 import { type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
 import { useMailListFilters } from "./use-mail-list-filters";
-import { type DirectoryEntry, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
+import { type DirectoryEntry, directoryAfterChange, loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
 import type { MailConnection } from "./MailAccountManagement";
 import {MailDisconnect} from "./MailDisconnect";
 import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
@@ -93,7 +94,7 @@ export function mailError(error:unknown) {
 }
 export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder,invoke,discard,onReply,onConfigured,onBusy,draftBusy = false,readRejected = false,onReadRejection,autoDownloadMessageBody = true,pageSize=20,showMessageSnippet=true,collapsedBranches,onCollapsedChange,onDirectoryCleared,embedded,isolated,readingLayout,onOpenFolder,folderRefreshInterval}:{
   autoMarkRead?: boolean;
-  address?:string;id:string;folder:string;setFolder:(id:string)=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
+  address?:string;id:string;folder:string;setFolder:(id:string,collapsed?:readonly string[])=>void;invoke:Invoke;discard:()=>boolean|Promise<boolean>;draftBusy?:boolean;
   onReply:(draft:Draft)=>void;onConfigured:(configured?:boolean,passwordChanged?:boolean,connection?:MailConnection)=>void;onBusy:(activity:AlibabaActivity)=>void;
   readRejected?:boolean;onReadRejection?:(rejected:boolean)=>void;autoDownloadMessageBody?:boolean;
   pageSize?: number; showMessageSnippet?: boolean;
@@ -153,7 +154,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       : [],
   };
   const [localBodyFailed, setLocalBodyFailed] = useState(false);
-  const [online,setOnline]=useState(false),[error,setError]=useState<string | { draft: string }>("");
+  const [online,setOnline]=useState(false),[error,setError]=useState<InboxFeedback>("");
   const [useCachedInbox, setUseCachedInbox] = useState(false);
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
   const [activity, setActivity] = useState<AlibabaActivity>("blocking");
@@ -362,28 +363,29 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   function retrySavedFolders() {
     void run(() => req<Folder[]>("cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
   }
+  const readFolderPage = folderPageReader<Page>(invoke, id, "imap", pageSize, setPage, setError);
   function refreshFolders(revision?: string, change?: FolderChange) {
     return run(async isCurrent => {
-      const items = revision && change ? await changeFolder<Folder>(invoke, id, revision, change, folders)
-        : await req<Folder[]>("folders");
+      const { rows, moved } = revision && change ? await changeFolder<Folder>(invoke, id, revision, change, folders)
+        : { rows: await req<Folder[]>("folders"), moved: undefined };
       if (!isCurrent()) return;
-      applySavedFolders(items);
+      applySavedFolders(rows);
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
-      if (folder === "INBOX" || items.some(item => item.id === folder)) return;
-      setFolder("INBOX");
+      const next = directoryAfterChange(rows, "imap", folder, collapsedBranches, moved);
+      if (next.current === folder) {
+        if (next.collapsed) onCollapsedChange?.(next.collapsed);
+        return;
+      }
+      setFolder(next.current, next.collapsed);
       setUseCachedInbox(false);
       setPage(null);
       setSelected(null);
       setBody(null);
       setAttachmentRefresh(null);
+      setLocalBodyFailed(false);
       setCatchUpInterrupted(false);
       setOnline(false);
-      try {
-        const inbox = await req<Page>("cachedPage", { cursor: null, limit: pageSize });
-        if (isCurrent()) setPage(inbox);
-      } catch (error) {
-        if (String(error).replace(/^Error:\s*/, "") !== "mail_cache_empty") throw error;
-      }
+      await readFolderPage(next.current, isCurrent, Boolean(change));
     }, () => {}, { readError: true });
   }
   const cacheWait = useMailBodyWait(invoke, id);
@@ -576,7 +578,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
             </button>}
-          </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
+          </>:<MailFolderPlaceholder feedback={error}
+            retry={() => void run(isCurrent => readFolderPage(folder, isCurrent, true), () => {})} />}
         </>}
         reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
              <MailStar message={{ accountId: id, ...selected }} starred={chosen.starred} subject={chosen.subject} />
@@ -608,7 +611,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
                <MailDraftActionButton action="reply" disabled={headerLimited||!chosen.replyTo||draftBusy}
                  onClick={() => createDraft("replyDraft", selected)} />
              </MailDraftActions>
-             {typeof error !== "string" && <MailDraftWarning message={error.draft} />}
+             {typeof error !== "string" && "draft" in error && <MailDraftWarning message={error.draft} />}
         </article>}
       />
       {typeof error === "string" && error && <p role="alert">{error}</p>}
