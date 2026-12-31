@@ -8,6 +8,7 @@ import { useDraftAlertScroll } from "./use-draft-alert-scroll";
 import { MailPreviewActive, MailSamplePreview, type SampleTextPreview } from "./MailAttachments";
 import { MailSearchSurface, type SearchTargets } from "./MailListActions";
 import { useMailPanePreferences } from "./mail-pane-preferences";
+import { watchDraftFocus } from "./mail-draft-focus";
 import { MailboxRetryContext, type MailboxRetries, useFolderRefreshPreference } from "./mailbox-refresh";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -312,7 +313,15 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   }, [account, edit.id, attachmentRefresh, busy, mailBusy]);
   useLayoutEffect(() => {
     const opening = focusPane.current === "draft-start";
-    if (busy || view !== "mail" || (opening ? "drafts" : focusPane.current) !== pane) return;
+    if (!workspaceActive || view !== "mail") {
+      focusPane.current = null;
+      return;
+    }
+    if (busy || (opening ? "drafts" : focusPane.current) !== pane) return;
+    // Wait for the reader to release the fieldset unless the user moves on.
+    if (pane === "drafts" && mailBusy && composeBody.current) {
+      return watchDraftFocus(composeBody.current, () => { focusPane.current = null; });
+    }
     focusPane.current = null;
     if (pane === "search") (searchTargets?.list ?? searchPane.current)?.querySelector<HTMLInputElement>("input[type=search]")?.focus();
     if (pane === "drafts") {
