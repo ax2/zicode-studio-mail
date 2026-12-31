@@ -10,6 +10,7 @@ import { useAutoRead } from "./mail-auto-read";
 import { useAutomaticBodyDownload } from "./mail-body-download";
 import { cancelledBodyLookup } from "./mail-body-wait";
 import { useInboxBodyWait } from "./use-inbox-body-wait";
+import { cachedBodyFailure, readMailBody, unverifiableMessage } from "./mail-body-scope";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { unconfirmedDraft } from "./mail-draft-list";
@@ -81,6 +82,7 @@ export function gmailError(e: unknown): string {
     case "gmail_network":return t("Could not connect to the mail server. Your local data is unchanged.");
     case "mail_draft_unconfirmed":return t(unconfirmedDraft);
     case "mail_directory_invalid":return t("The folder list could not be verified. Refresh it again.");
+    case "mail_body_invalid":return t(unverifiableMessage);
     case "mail_page_invalid":return t("Could not verify the message list. Try again.");
     case "mail_storage":
     case "gmail_storage":return t("Could not access local mail data.");
@@ -143,13 +145,14 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       items: current.items.map(item => item.id === body.id ? { ...item, hasAttachments: true } : item),
     });
   }, [body]);
-  const [localBodyFailed, setLocalBodyFailed] = useState(false);
+  const [localBodyError, setLocalBodyError] = useState("");
   const [replyRefresh,setReplyRefresh]=useState(false);
   const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<InboxFeedback>("");
   const notice = typeof feedback === "string" ? feedback : "";
   const [pageRecovery, setPageRecovery] = useState<{ cursor: string; next: "refresh" | "cache" } | null>(null);
   const cacheWait = useInboxBodyWait<Body>(invoke, id, label);
   const refreshing = busy === "background-sync";
+  const bodyError = typeof feedback !== "string" && "body" in feedback ? feedback.body : localBodyError;
   const readerBusy = cacheWait.opening || (Boolean(busy) && !refreshing);
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
   const activeLabel = useRef(label);
@@ -298,7 +301,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           setSavedGrantUnavailable(unavailable);
           if (unavailable) return false;
         }
-        if (code === "mail_draft_unconfirmed") setNotice({ draft: gmailError(error) });
+        if (kind === "read" && code === "mail_body_invalid") setNotice({ body: unverifiableMessage });
+        else if (code === "mail_draft_unconfirmed") setNotice({ draft: gmailError(error) });
         else setNotice(kind === "manage" ? mailManagementError(error, reason => gmailErrorCode(reason) === "gmail_network"
           ? t("The mail server could not be reached. Check the refreshed list before retrying.") : gmailError(reason)) : gmailError(error));
         onError?.(code);
@@ -527,13 +531,13 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       setBody(null);
       setReplyRefresh(false);
       setServerPage(false);
-      setLocalBodyFailed(false);
+      setLocalBodyError("");
       await readFolderPage(next.current, isCurrent, change ? "folder" : "unavailable");
     }, () => {});
   }
   function acceptFreshBody(messageId: string, fresh: Body) {
     setBody(fresh);
-    setLocalBodyFailed(false);
+    setLocalBodyError("");
     setReplyRefresh(false);
     setStaleAttachments(previous => {
       if (!previous.has(messageId)) return previous;
@@ -544,7 +548,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }
   function refreshMessage(m: Message) {
     if (!grant.read) return;
-    void run("read", () => invoke<Body>({ kind: "read", accountId: id, id: m.id }),
+    void run("read", () => readMailBody<Body>(invoke, { accountId: id, id: m.id }, "read"),
       fresh => acceptFreshBody(m.id, fresh));
   }
   const autoRead = useAutoRead(autoMarkRead && grant.connected && grant.modify === true && !managementSelection.ids.length, JSON.stringify([id, label]), () => {
@@ -556,12 +560,12 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     if (cacheWait.opening || (operation.current && (!refreshing || mode === "download")) ||
       (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
     activeMessage.current = m;
-    setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
+    setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyError("");
     const target = { accountId: id, id: m.id };
     if (refreshing) {
       autoRead.cancel();
-      void cacheWait.preview(() => invoke<Body | null>({ kind: "cachedBody", ...target }), setBody,
-        () => setMessage(null), () => setLocalBodyFailed(true));
+      void cacheWait.preview(() => readMailBody<Body>(invoke, target, "cachedBody"), setBody,
+        () => setMessage(null), error => setLocalBodyError(cachedBodyFailure(error)));
       return;
     }
     autoRead.begin(m.unread);
@@ -570,23 +574,23 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       if (mode !== "download") {
         let cached: Body | null;
         try {
-          const result = await cacheWait.read(invoke<Body | null>({ kind: "cachedBody", ...target }));
+          const result = await cacheWait.read(readMailBody<Body>(invoke, target, "cachedBody"));
           if (result === cancelledBodyLookup) return null;
           cached = result;
-        } catch {
-          if (isCurrent()) setLocalBodyFailed(true);
+        } catch (error) {
+          if (isCurrent()) setLocalBodyError(cachedBodyFailure(error));
           return { body: null, fresh: false };
         }
         const canRefresh = mayDownload?.() && isCurrent();
         if (cached) {
           if (!canRefresh || !needsInlineImages(cached)) return { body: cached, fresh: false };
           // Older cached HTML may reference MIME parts that were never collected.
-          return invoke<Body>({ kind: "read", ...target }).then(body => ({ body, fresh: true }),
+          return readMailBody<Body>(invoke, target, "read").then(body => ({ body, fresh: true }),
             () => ({ body: cached, fresh: false }));
         }
         if (!canRefresh) return { body: null, fresh: false };
       }
-      return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
+      return { body: await readMailBody<Body>(invoke, target, "read"), fresh: true };
     }, result => {
       if (!result) { setMessage(null); return; }
       if (result.fresh && result.body) acceptFreshBody(m.id, result.body);
@@ -669,8 +673,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   useMailBodyPrefetch(prefetch && JSON.stringify([id, label, prefetch.id]), async current => {
     if (!prefetch || operation.current) return;
     const ref = { accountId: id, id: prefetch.id };
-    const cached = await invoke<Body | null>({ kind: "cachedBody", ...ref });
-    if (!cached && current() && !operation.current) await invoke({ kind: "read", ...ref });
+    const cached = await readMailBody<Body>(invoke, ref, "cachedBody");
+    if (!cached && current() && !operation.current) await readMailBody(invoke, ref, "read");
   });
   const authorizationLabel = (send: boolean, label: string, modify = grant.modify === true) =>
     authorizationFailure?.send === send && authorizationFailure.modify === modify && retryableAuthorization.has(authorizationFailure.code)
@@ -778,8 +782,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           </>:<MailFolderPlaceholder state={localRead}
             retry={reason => void run("labels", isCurrent => readFolderPage(label, isCurrent, reason), () => {})} />}
         </>}
-        reader={message && <MailInboxReader refreshing={refreshing}
-          retry={!body && localBodyFailed ? () => select(message,"cache") : undefined}
+        reader={message && <MailInboxReader refreshing={refreshing} failure={bodyError}
+          retry={!body && localBodyError ? () => select(message,"cache") : undefined}
           header={<MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />}>
              <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
              <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
@@ -796,8 +800,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                 <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
                 <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>
               </>}
-            </>:!localBodyFailed&&!readerBusy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-            {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
+            </>:!bodyError&&!readerBusy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
+            {!body&&!replyRefresh&&!localBodyError&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
              {onReply && <MailDraftActions key={JSON.stringify([id, message.id, body?.attachments, attachmentsNeedRefresh])}
                files={attachmentsNeedRefresh ? undefined : body?.attachments} disabled={draftBusy} forward={files => {
                void run("forward", active => onReply(id, () => forwardMessage(invoke, { accountId: id, id: message.id }, files), active), () => {});

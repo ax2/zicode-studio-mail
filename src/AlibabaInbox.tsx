@@ -10,6 +10,7 @@ import { useAutoRead } from "./mail-auto-read";
 import { useAutomaticBodyDownload } from "./mail-body-download";
 import { cancelledBodyLookup } from "./mail-body-wait";
 import { useInboxBodyWait } from "./use-inbox-body-wait";
+import { cachedBodyFailure, readMailBody, unverifiableMessage } from "./mail-body-scope";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { unconfirmedDraft } from "./mail-draft-list";
@@ -92,6 +93,7 @@ export function mailError(error:unknown) {
     mail_connect:"Could not connect to the mail server. Your local data is unchanged.",
     mail_draft_unconfirmed: unconfirmedDraft,
     mail_directory_invalid: "The folder list could not be verified. Refresh it again.",
+    mail_body_invalid: unverifiableMessage,
     mail_page_invalid: "Could not verify the message list. Try again.",
     mail_storage:"Could not access local mail data.",
   };
@@ -159,7 +161,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
         .filter(item => item.id !== folder && item.specialUse !== "trash")
       : [],
   };
-  const [localBodyFailed, setLocalBodyFailed] = useState(false);
+  const [localBodyError, setLocalBodyError] = useState("");
   const [online,setOnline]=useState(false),[error,setError]=useState<InboxFeedback>("");
   const [useCachedInbox, setUseCachedInbox] = useState(false);
   const [catchUpInterrupted, setCatchUpInterrupted] = useState(false);
@@ -167,6 +169,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   const cacheWait = useInboxBodyWait<Body>(invoke, id, folder);
   const refreshing = activity === "background-sync";
   const busy = activity !== null;
+  const bodyError = typeof error !== "string" && "body" in error ? error.body : localBodyError;
   const readerBusy = cacheWait.opening || (busy && !refreshing);
   const [refreshingList, setRefreshingList] = useState(false);
   const live=useRef(false),lock=useRef(false),generation=useRef(0),onConfig=useRef(onConfigured);
@@ -266,7 +269,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
           if (code === "mail_client_password_or_admin_policy") onReadRejection?.(true);
           if (imapAvailabilityErrors.has(code)) setUseCachedInbox(true);
         }
-        if (mailErrorCode(error) === "mail_draft_unconfirmed") setError({ draft: mailError(error) });
+        if (readError && mailErrorCode(error) === "mail_body_invalid") setError({ body: unverifiableMessage });
+        else if (mailErrorCode(error) === "mail_draft_unconfirmed") setError({ draft: mailError(error) });
         else (reportError ?? setError)(mailManagementError(error, mailError));
       }
       return false;
@@ -335,7 +339,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
         setSelected(null);
         setBody(null);
         setAttachmentRefresh(null);
-        setLocalBodyFailed(false);
+        setLocalBodyError("");
       }
       if (!p) {
         setPage(null);
@@ -394,7 +398,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       setSelected(null);
       setBody(null);
       setAttachmentRefresh(null);
-      setLocalBodyFailed(false);
+      setLocalBodyError("");
       setCatchUpInterrupted(false);
       setOnline(false);
       await readFolderPage(next.current, isCurrent, change ? "folder" : "unavailable");
@@ -402,6 +406,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   }
   const autoDownload = useAutomaticBodyDownload(autoDownloadMessageBody &&
     (online || folderRefreshInterval !== undefined) && canReadFromServer && !useCachedInbox);
+  const cachedBody = (ref: MessageRef) => readMailBody<Body>(invoke, { accountId: id, ...ref }, "cachedBody");
+  const downloadBody = (ref: MessageRef) => readMailBody<Body>(invoke, { accountId: id, ...ref }, "read");
   function pick(m: Summary) {
     // Opening the same cached body would bring back the rejected attachment metadata.
     if (!page || (attachmentRefresh === selected && selected?.uid === m.uid && selected.uidValidity === page.uidValidity)) return;
@@ -417,23 +423,23 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     setSelected(ref);
     setBody(null);
     setAttachmentRefresh(null);
-    setLocalBodyFailed(false);
+    setLocalBodyError("");
     if (refreshing) {
-      void cacheWait.preview(() => req<Body>("cachedBody", ref), setBody,
-        () => setSelected(null), () => setLocalBodyFailed(true));
+      void cacheWait.preview(() => cachedBody(ref), setBody,
+        () => setSelected(null), error => setLocalBodyError(cachedBodyFailure(error)));
       return;
     }
     void run(async isCurrent => {
       try {
-        const cached = await cacheWait.read(req<Body>("cachedBody", ref));
+        const cached = await cacheWait.read(cachedBody(ref));
         if (cached === cancelledBodyLookup) return cached;
-        if (cached && mayDownload?.() && isCurrent() && needsInlineImages(cached)) return req<Body>("read",ref).catch(() => cached);
+        if (cached && mayDownload?.() && isCurrent() && needsInlineImages(cached)) return downloadBody(ref).catch(() => cached);
         return cached;
       } catch (error) {
         if (String(error).replace(/^Error:\s*/, "") === "mail_cache_empty") {
-          return mayDownload?.() && isCurrent() ? req<Body>("read",ref) : null;
+          return mayDownload?.() && isCurrent() ? downloadBody(ref) : null;
         }
-        if (isCurrent()) setLocalBodyFailed(true);
+        if (isCurrent()) setLocalBodyError(cachedBodyFailure(error));
         return null;
       }
     }, result => {
@@ -448,9 +454,9 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   useMailBodyPrefetch(prefetch && page ? JSON.stringify([id, folder, page.uidValidity, prefetch.uid]) : undefined, async current => {
     if (!prefetch || !page || lock.current) return;
     const ref = { ...(folder === "INBOX" ? {} : { folder }), uidValidity: page.uidValidity, uid: prefetch.uid };
-    try { await req<Body>("cachedBody", ref); }
+    try { await cachedBody(ref); }
     catch (error) {
-      if (mailErrorCode(error) === "mail_cache_empty" && current() && !lock.current) await req<Body>("read", ref);
+      if (mailErrorCode(error) === "mail_cache_empty" && current() && !lock.current) await downloadBody(ref);
     }
   });
   function createDraft(kind: "replyDraft" | "forwardDraft", target: MessageRef, files?: Attachment[]) {
@@ -463,7 +469,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   }
   function refreshMessageAttachments(ref: MessageRef) {
     if (!canReadFromServer || attachmentRefresh !== ref) return;
-    void run(() => req<Body>("read", ref), fresh => {
+    void run(() => downloadBody(ref), fresh => {
       setBody(fresh);
       setAttachmentRefresh(null);
     }, { scopeCurrent: () => activeMessage.current === ref, readError: true });
@@ -517,7 +523,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
           setSelected(null);
           setBody(null);
           setAttachmentRefresh(null);
-          setLocalBodyFailed(false);
+          setLocalBodyError("");
         }
       },
       () => {
@@ -533,7 +539,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
         setSelected(null);
         setBody(null);
         setAttachmentRefresh(null);
-        setLocalBodyFailed(false);
+        setLocalBodyError("");
         setOnline(false);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
       },
@@ -613,8 +619,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
           </>:<MailFolderPlaceholder state={localRead}
             retry={reason => void run(isCurrent => readFolderPage(folder, isCurrent, reason), () => {})} />}
         </>}
-        reader={selected && chosen && <MailInboxReader refreshing={refreshing}
-          retry={!body && localBodyFailed ? () => readCached(selected) : undefined}
+        reader={selected && chosen && <MailInboxReader refreshing={refreshing} failure={bodyError}
+          retry={!body && localBodyError ? () => readCached(selected) : undefined}
           header={<MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />}>
              <MailStar message={{ accountId: id, ...selected }} starred={chosen.starred} subject={chosen.subject} />
              <MailMessageActions ids={[chosen.uid]} unread={chosen.unread} onAction={manage} {...manageOptions} />
@@ -634,8 +640,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
                 <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
                 <button className="ui-button" type="button" disabled={!canReadFromServer} onClick={() => refreshMessageAttachments(selected)}>{t("Refresh message for attachments")}</button>
               </>}
-            </>:!localBodyFailed&&!readerBusy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-            {!body&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>req<Body>("read",selected),setBody,{readError:true})}>{t("Download message body")}</button>}
+            </>:!bodyError&&!readerBusy&&<p role="status">{t("This message is not available offline. Download it explicitly to read it.")}</p>}
+            {!body&&!localBodyError&&<button className="ui-button" type="button" disabled={!canReadFromServer} onClick={()=>void run(()=>downloadBody(selected),setBody,{readError:true})}>{t("Download message body")}</button>}
              <MailDraftActions key={JSON.stringify([id, selected, body?.attachments, attachmentRefresh === selected])}
                files={attachmentRefresh === selected ? undefined : body?.attachments} disabled={draftBusy}
                forward={files => createDraft("forwardDraft", selected, files)}>

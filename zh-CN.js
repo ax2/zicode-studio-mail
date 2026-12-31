@@ -188,6 +188,7 @@ export default {
   "Folder action": "文件夹操作",
   "Folder change saved. Could not load local messages.": "文件夹修改已保存，未能读取本机邮件。",
   "Could not verify the message list. Try again.": "未能核实邮件列表，请重试。",
+  "Could not verify this message. Try again.": "未能核实这封邮件的内容，请重试。",
   "Could not load local messages.": "未能读取本机邮件。",
   "Messages updated. Could not load local messages.": "邮件操作已完成，未能读取本机邮件。",
   "Retry local messages": "重新读取本机邮件",
