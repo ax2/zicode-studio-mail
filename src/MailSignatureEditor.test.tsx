@@ -5,11 +5,11 @@ import { Mail, type Invoke } from "./index";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function fixture() {
+function fixture(betaOwner = "beta") {
   setLocale("en");
   const accounts = ["alpha", "beta"].map((id, index) => ({
     id, address: id + "@example.test", provider: index ? "alibaba" : "gmail",
-    signatures: { revision: 1, newMessage: id + " new", reply: id + " reply" },
+    signatures: { revision: 1, newMessage: id + " new", reply: id + " reply", accountId: index ? betaOwner : id },
   }));
   const invoke = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.kind) {
@@ -131,14 +131,29 @@ it("keeps guarding a failed save until a signature is saved, reverted or cancell
   expect(screen.getByRole("region", { name: "Signature preview" }).textContent).toContain("Try again");
 });
 
-it("selects the source signature on a cross-account reply and leaves the caret above it", async () => {
-  const invoke = fixture();
+async function findBetaMessage() {
   fireEvent.change(await screen.findByLabelText("Search scope"), {target:{value:""}});
   fireEvent.change(screen.getByRole("searchbox",{name:"Search cached mail"}), {target:{value:"message"}});
   await click("Search");
   fireEvent.click(await screen.findByRole("button",{name:/Supplier message/}));
   const reader=within(await screen.findByRole("article",{name:"Cached message"}));
   await reader.findByRole("button",{name:"Download message body"});
+}
+
+it("leaves a cross-account reply unsigned when the source signature belongs to a different account", async () => {
+  const invoke = fixture("alpha");
+  await findBetaMessage();
+  await click("Reply to email");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("beta");
+  expect(body().value).toBe("");
+  expect(screen.getByText(/Automatic signatures paused/)).toBeTruthy();
+  expect(warnsBeforeLeaving()).toBe(false);
+  expect(invoke.mock.calls.some(([q]) => q.kind === "writeSignatures" || q.kind === "save")).toBe(false);
+});
+
+it("selects the source signature on a cross-account reply and leaves the caret above it", async () => {
+  const invoke = fixture();
+  await findBetaMessage();
   const input = await editSignature();
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   await click("Reply to email");
