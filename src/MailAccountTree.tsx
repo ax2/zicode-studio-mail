@@ -72,9 +72,24 @@ function CachedAccountFolders({ account, provider, invoke, blocked, onSelect, on
     onSelect={(current, collapsed) => onSelect({ current, ...(collapsed && { collapsed }) })} />;
 }
 
-function AccountNode({ account, active, blocked, invoke, connection, onSelect, onChange, directoryTarget }: {
+function directoryRows(accounts: MailAccount[]) {
+  const counts = new Map<string, number>();
+  const rows = accounts.map(account => {
+    const name = account.displayName?.trim() || account.address;
+    // Compare the rendered names without changing the original text.
+    const key = name.normalize().replace(/\s+/gu, " ").toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    return { account, name, key };
+  });
+  return rows.map(({ account, name, key }) => ({ account, name, shared: counts.get(key) !== 1 }));
+}
+
+function AccountNode({ account, name, shared, active, focusEnabled, blocked, invoke, connection, onSelect, onChange, directoryTarget }: {
   account: MailAccount;
+  name: string;
+  shared: boolean;
   active: boolean;
+  focusEnabled: boolean;
   blocked: boolean;
   invoke?: Invoke;
   connection?: MailConnection;
@@ -87,8 +102,10 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   const folderFocus = useRef<HTMLElement | null>(null);
   const [savedConnection, setSavedConnection] = useState<MailConnection>();
   const expanded = account.directory?.expanded ?? active;
-  const name = account.displayName || account.address;
   const service = providerName(account.provider);
+  const showAddress = shared && name !== account.address;
+  const identity = showAddress ? `${name} · ${account.address}` : name;
+  const toggleName = shared ? `${identity} · ${service}` : name;
   const provider = account.provider === "gmail" || account.provider === "alibaba" ? account.provider : undefined;
   useEffect(() => {
     if (!expanded || active || !invoke || !provider || connection) return;
@@ -99,12 +116,27 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
     return () => { live = false; };
   }, [account.id, active, connection, expanded, invoke, provider]);
 
+  // Leaving Mail cancels a pending reveal. Returning is not an account switch.
+  const wasActive = useRef(active);
   useLayoutEffect(() => {
-    if (!active || !folderFocus.current) return;
-    const doc = folderFocus.current.ownerDocument;
-    if (doc.activeElement === doc.body) button.current?.focus();
+    const switched = active && !wasActive.current;
+    wasActive.current = active;
+    const accountButton = button.current;
+    if (!switched || !accountButton) return;
+    const doc = accountButton.ownerDocument;
+    const restoreFolderFocus = folderFocus.current && doc.activeElement === doc.body;
     folderFocus.current = null;
-  }, [active]);
+    if (!focusEnabled) return;
+    if (restoreFolderFocus) accountButton.focus();
+    if (doc.activeElement !== accountButton) return;
+    // The new folder portal mounts after the old branch collapses.
+    const frame = requestAnimationFrame(() => {
+      if (doc.activeElement === accountButton) {
+        accountButton.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, focusEnabled]);
 
   const knownConnection = connection ?? savedConnection;
   const status = !invoke ? t(mailConnectionCopy["local-only"])
@@ -116,14 +148,14 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
     <div className="mail-directory-item" data-branch="">
       <button className="ui-icon-button ui-icon-button--sm mail-directory-toggle" type="button"
         data-keep-function-area-open aria-expanded={expanded} aria-controls={id}
-        aria-label={t(expanded ? "Collapse account {account}" : "Expand account {account}").replace("{account}", () => name)}
+        aria-label={t(expanded ? "Collapse account {account}" : "Expand account {account}").replace("{account}", () => toggleName)}
         onClick={() => onChange({ expanded: !expanded })}>
         <MailActionIcon kind="chevron" />
       </button>
       <button className="ui-button ui-button--ghost mail-directory-open mail-directory-account" type="button" ref={button}
         data-keep-function-area-open
         aria-current={active ? "true" : undefined} aria-disabled={!active && blocked || undefined}
-        aria-label={t("Open mailbox {address} ({provider})").replace("{address}", () => name).replace("{provider}", () => service)}
+        aria-label={t("Open mailbox {address} ({provider})").replace("{provider}", () => service).replace("{address}", () => identity)}
         aria-describedby={account.isDefault ? `${id}-default ${id}-status` : `${id}-status`}
         title={account.address}
         onClick={() => {
@@ -133,6 +165,7 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
         <MailActionIcon kind="account" />
         <span className="mail-directory-title">
           <bdi translate="no">{name}</bdi>
+          {showAddress && <small><bdi dir="ltr" translate="no">{account.address}</bdi></small>}
           <span className="mail-account-meta"><small>{service}</small>
             {account.isDefault && <span className="ui-badge" id={`${id}-default`}>{t("Default sender")}</span>}
           </span>
@@ -156,7 +189,7 @@ function AccountNode({ account, active, blocked, invoke, connection, onSelect, o
   </li>;
 }
 
-export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, openDrafts, activePane = "inbox", children }: {
+export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, connection, onSelect, onChange, navigationTarget, navigationHidden, workspaceActive = true, openDrafts, activePane = "inbox", children }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -167,6 +200,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
   onChange: (id: string, change: MailDirectoryChange) => void;
   navigationTarget?: HTMLElement;
   navigationHidden?: boolean;
+  workspaceActive?: boolean;
   openDrafts?: () => void;
   activePane?: MailPane;
   children?: ReactNode;
@@ -183,6 +217,7 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
     const doc = picker.current?.ownerDocument;
     if (doc && doc.activeElement === doc.body) picker.current?.focus();
   }, [blocked]);
+  const rows = useMemo(() => directoryRows(accounts), [accounts]);
   const owner = accounts.find(account => account.id === current);
   const region = owner?.provider === "gmail" && gmail ? t("Gmail inbox")
     : owner?.provider === "alibaba" && alibaba ? t("Alibaba Mail inbox") : undefined;
@@ -196,14 +231,15 @@ export function MailAccountTree({ accounts, current, gmail, alibaba, blocked, co
           void onSelect(select.value);
         }}>
           {!current && <option value="" disabled>{t("Select a mailbox")}</option>}
-          {accounts.map(account => <option key={account.id} value={account.id}>
-            {account.displayName ? `${account.displayName} · ` : ""}{account.address} · {providerName(account.provider)}
+          {rows.map(({ account, name }) => <option key={account.id} value={account.id}>
+            {name !== account.address ? `${name} · ` : ""}{account.address} · {providerName(account.provider)}
             {account.isDefault ? ` · ${t("Default sender")}` : ""}
           </option>)}
         </select>
       </label>
       <ul className="mail-directory-list mail-account-nodes">
-        {accounts.map(account => <AccountNode key={account.id} account={account} active={current === account.id} blocked={blocked}
+        {rows.map(({ account, name, shared }) => <AccountNode key={account.id} account={account}
+          name={name} shared={shared} active={current === account.id} focusEnabled={workspaceActive && !navigationHidden} blocked={blocked}
           connection={connection(account)} invoke={account.provider === "gmail" ? gmail : account.provider === "alibaba" ? alibaba : undefined}
           onSelect={onSelect} onChange={change => onChange(account.id, change)} directoryTarget={setTarget} />)}
         {openDrafts && <li><div className="mail-directory-item">

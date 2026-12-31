@@ -105,3 +105,23 @@ it("does not clear a hidden selection or show success when a local check arrives
   expect(done).not.toHaveBeenCalled();
   expect(button("核对本地已读状态").getAttribute("aria-disabled")).toBeNull();
 });
+
+it("leaves focus alone when the user has moved during a local check", async () => {
+  let finish!: (rows: unknown[]) => void;
+  const result = new Promise(resolve => { finish = resolve; });
+  const local = vi.fn().mockResolvedValueOnce(null).mockReturnValueOnce(result);
+  const Control = sampleReadControl(local, false);
+  const done = vi.fn();
+  render(<section className="mail-inbox-reader" tabIndex={-1}>
+    <Control messages={[first]} unread blocked={false} onSaved={done} />
+    <button type="button">Elsewhere</button>
+  </section>);
+  await click("Mark sample as read");
+  button(check).focus();
+  fireEvent.click(button(check));
+  const other = button("Elsewhere");
+  other.focus();
+  await act(async () => { finish([flag]); });
+  expect(document.activeElement).toBe(other);
+  expect(done).toHaveBeenCalledExactlyOnceWith(false);
+});

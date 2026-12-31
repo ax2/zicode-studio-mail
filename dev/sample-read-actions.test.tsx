@@ -129,7 +129,7 @@ it.each([false, true])("needs both explicit isolation and a local control (isola
 
 const check = "Check local read status";
 
-it.each(["selection", "search"])("recovers a committed %s change with just one explicit local read", async source => {
+it.each(["selection", "search", "reader"])("recovers a committed %s change with just one explicit local read", async source => {
   const memory = memoryMail();
   const calls: string[] = [];
   const local = (async (request: Record<string, unknown>) => {
@@ -144,6 +144,8 @@ it.each(["selection", "search"])("recovers a committed %s change with just one e
   const providerCalls = await launch(local);
   if (source === "selection") {
     for (const title of ["设计评审安排", "Offline workspace"]) fireEvent.click(select(title));
+  } else if (source === "reader") {
+    await click(/^Editorial calendar/);
   } else {
     await click("Search");
     fireEvent.change(screen.getByLabelText("Search cached mail"), { target: { value: "Editorial" } });
@@ -158,8 +160,14 @@ it.each(["selection", "search"])("recovers a committed %s change with just one e
   expect(screen.getByRole("alert").textContent).toMatch(/Could not confirm/);
   if (source === "selection") expect(select("Offline workspace").checked).toBe(true);
   expect(calls).toEqual(["set"]);
+  const trigger = button(check);
+  const destination = source === "search"
+    ? within(screen.getByRole("article", { name: "Cached message" })).getByRole("heading", { name: "Editorial calendar" })
+    : screen.getByRole("region", { name: source === "selection" ? "Message list" : "Reading pane" });
+  trigger.focus();
   await click(check);
   expect(screen.queryByRole("button", { name: check })).toBeNull();
+  expect(document.activeElement).toBe(destination);
   expect(count()).toBe((source === "selection" ? "3" : "0") + " confirmed unread in loaded messages");
   if (source === "selection") expect(select("Offline workspace").checked).toBe(false);
   else expect(within(button(/^Editorial calendar/)).getByText("Read")).toBeTruthy();

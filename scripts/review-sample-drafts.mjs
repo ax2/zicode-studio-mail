@@ -29,6 +29,13 @@ export async function reviewSampleDrafts(session) {
       assert.equal(forward.subject, "Fwd: " + subject);
       assert.ok(forward.body.includes(quote));
       assert.notEqual(reply.id, forward.id);
+      const { attachments } = await invoke({ kind: "cachedBody", ...source });
+      const parts = attachments.map(({ id, selection }) => ({ id, selection }));
+      const copy = await invoke({ kind: "forwardWithAttachmentsV1", ...source, parts });
+      assert.deepEqual(copy.attachments.map(({ name, size }) => ({ name, size })),
+        attachments.map(({ name, size }) => ({ name, size })));
+      assert.equal(copy.body, forward.body);
+      expected.set(copy.id, { account, draft: copy });
       for (const draft of [reply, forward]) {
         const edit = { ...draft, body: "已核对" + draft.body };
         const saved = await local({ kind: "save", account, ...edit });
@@ -41,7 +48,7 @@ export async function reviewSampleDrafts(session) {
     for (const account of ["demo-a", "demo-g"]) {
       const drafts = (await call({ kind: "drafts", account })).data;
       const matches = drafts.filter(row => expected.has(row.id));
-      assert.equal(matches.length, 2);
+      assert.equal(matches.length, 3);
       for (const row of matches) assert.deepEqual({ account, draft: row }, expected.get(row.id));
     }
   });

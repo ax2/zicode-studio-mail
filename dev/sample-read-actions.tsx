@@ -74,6 +74,12 @@ export function sampleReadControl(local: Invoke, zh: boolean): SampleReadControl
         setFailure({ next, reason: confirmed === null ? "unavailable" : "different" });
         return;
       }
+      // The check button disappears on success. Keep keyboard users in the same pane.
+      if (button.ownerDocument.activeElement === button) {
+        const subject = button.closest("article")?.querySelector<HTMLElement>("h3[tabindex]");
+        const pane = button.closest<HTMLElement>(".mail-inbox-reader, .mail-inbox-messages");
+        (subject ?? pane)?.focus({ preventScroll: true });
+      }
       setFailure(undefined);
       onSaved(next);
     }
