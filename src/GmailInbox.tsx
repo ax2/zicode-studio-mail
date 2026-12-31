@@ -1,5 +1,6 @@
 import { MailFolderEditor } from "./MailFolderEditor";
 import { folderPageReader, type InboxFeedback, MailFolderPlaceholder } from "./MailFolderPage";
+import { readMailDirectory } from "./mail-directory-read";
 import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
@@ -77,6 +78,7 @@ export function gmailError(e: unknown): string {
     case "gmail_rate_limited":return t("Google has limited requests. Try again later.");
     case "gmail_network":return t("Could not connect to the mail server. Your local data is unchanged.");
     case "mail_draft_unconfirmed":return t(unconfirmedDraft);
+    case "mail_directory_invalid":return t("The folder list could not be verified. Refresh it again.");
     case "mail_storage":
     case "gmail_storage":return t("Could not access local mail data.");
     default:return t("Mail operation failed. Check the account and try again.");
@@ -222,7 +224,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     void Promise.allSettled([
       invoke<Grant>({kind:"status",accountId:id}),
       readCachedPage(savedLabel),
-      invoke<Label[]|null>({kind:"cachedLabels",accountId:id}),
+      readMailDirectory(invoke, id, "cachedLabels"),
     ]).then(async ([s,p,l])=>{
       if(epoch.current!==gen)return;
       if(l.status==="fulfilled"&&Array.isArray(l.value))setLabels(l.value);
@@ -491,7 +493,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     grant.connected && grant.read ? folderRefreshInterval : undefined, Boolean(busy),
     isCurrent => load(true, null, label, false, undefined, isCurrent));
   function retryCachedLabels() {
-    void run("cachedLabels", () => invoke<Label[] | null>({ kind: "cachedLabels", accountId: id }), items => {
+    void run("cachedLabels", () => readMailDirectory(invoke, id, "cachedLabels"), items => {
       setLabels(items ?? []);
       setCachedLabelsFailed(false);
     });
@@ -500,7 +502,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   function refreshLabels(revision?: string, change?: FolderChange) {
     return run("labels", async isCurrent => {
       const { rows, moved } = revision && change ? await changeFolder<Label>(invoke, id, revision, change, labels, true)
-        : { rows: await invoke<Label[]>({ kind: "labels", accountId: id }), moved: undefined };
+        : { rows: await readMailDirectory(invoke, id, "labels"), moved: undefined };
       if (!isCurrent()) return;
       setLabels(rows);
       setCachedLabelsFailed(false);

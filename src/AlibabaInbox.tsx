@@ -1,5 +1,6 @@
 import { MailFolderEditor } from "./MailFolderEditor";
 import { folderPageReader, type InboxFeedback, MailFolderPlaceholder } from "./MailFolderPage";
+import { readMailDirectory } from "./mail-directory-read";
 import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { useMailBodyPrefetch } from "./mail-body-prefetch";
@@ -88,6 +89,7 @@ export function mailError(error:unknown) {
     mail_management_failed:"The mail action could not be confirmed. Check the refreshed list before retrying.",
     mail_connect:"Could not connect to the mail server. Your local data is unchanged.",
     mail_draft_unconfirmed: unconfirmedDraft,
+    mail_directory_invalid: "The folder list could not be verified. Refresh it again.",
     mail_storage:"Could not access local mail data.",
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
@@ -108,8 +110,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
 }) {
   const [folders,setFolders]=useState<Folder[]>([]);
   const [savedFoldersState, setSavedFoldersState] = useState<"failed" | "empty" | null>(null);
-  const applySavedFolders = useCallback((items: Folder[]) => {
-    if (!Array.isArray(items)) {
+  const applySavedFolders = useCallback((items: Folder[] | null) => {
+    if (items === null) {
       setSavedFoldersState("failed");
       return;
     }
@@ -210,7 +212,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     void(async()=>{try{
       const [inbox,directory]=await Promise.allSettled([
         readCachedPage(savedFolder),
-        invoke<Folder[]>({kind:"cachedFolders",accountId:id})]);
+        readMailDirectory(invoke, id, "cachedFolders")]);
       if (!isCurrent()) return;
       if (directory.status === "fulfilled") applySavedFolders(directory.value);
       else setSavedFoldersState("failed");
@@ -361,13 +363,13 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     canReadFromServer && enabled && !credentialPending ? folderRefreshInterval : undefined, busy,
     isCurrent => load(true, null, folder, isCurrent));
   function retrySavedFolders() {
-    void run(() => req<Folder[]>("cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
+    void run(() => readMailDirectory(invoke, id, "cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
   }
   const readFolderPage = folderPageReader<Page>(invoke, id, "imap", pageSize, setPage, setError);
   function refreshFolders(revision?: string, change?: FolderChange) {
     return run(async isCurrent => {
       const { rows, moved } = revision && change ? await changeFolder<Folder>(invoke, id, revision, change, folders)
-        : { rows: await req<Folder[]>("folders"), moved: undefined };
+        : { rows: await readMailDirectory(invoke, id, "folders"), moved: undefined };
       if (!isCurrent()) return;
       applySavedFolders(rows);
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));

@@ -15,6 +15,7 @@ import type { CreateMailReply } from "./GmailInbox";
 import { MailBody } from "./MailBody";
 import { MailDraftWarning } from "./MailMessageActions";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
+import { readMailDirectory } from "./mail-directory-read";
 import type { MailReadingLayout } from "./MailInboxLayout";
 import type { SearchTargets } from "./MailListActions";
 import { useMailListFilters } from "./use-mail-list-filters";
@@ -240,9 +241,9 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
     const request = ++directoryGeneration.current;
     setDirectoryLoading(true);
     try {
-      const rows = await directoryInvoke<Folder[] | null>({ kind: directoryKind, accountId: scope });
+      const rows = await readMailDirectory(directoryInvoke, scope, directoryKind);
       if (request !== directoryGeneration.current) return;
-      setFolders(Array.isArray(rows) ? rows : []);
+      setFolders(rows ?? []);
       setDirectoryFailed(false);
     } catch {
       if (request === directoryGeneration.current) setDirectoryFailed(true);

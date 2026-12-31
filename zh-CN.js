@@ -91,6 +91,7 @@ export default {
   "Search Gmail label": "搜索 Gmail 标签",
   "IMAP folder": "IMAP 文件夹",
   "Refresh folder list": "刷新文件夹列表",
+  "The folder list could not be verified. Refresh it again.": "无法核对邮箱目录，请再次刷新。",
   "Could not read saved IMAP folders.": "无法读取本机保存的 IMAP 文件夹。",
   "Retry saved IMAP folders": "重试读取本机 IMAP 文件夹",
   "No additional IMAP folders are saved on this device.": "此设备尚未保存其他 IMAP 文件夹。",
