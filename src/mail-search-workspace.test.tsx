@@ -31,7 +31,7 @@ it("reads same-titled Gmail and Alibaba search results in the right pane and res
       case "status": return { connected: false };
       case "cachedLabels": return [{ id: "Label_Saved", name: "Saved", type: "user" }];
       case "cachedPage": return { items: [gmailEntry], nextCursor: null };
-      case "cachedBody": return { ...gmailEntry, plainText: request.id === "42" ? "Gmail search text" : "Original reading text" };
+      case "cachedBody": return { ...gmailEntry, id: request.id, plainText: request.id === "42" ? "Gmail search text" : "Original reading text" };
       default: throw Error("Unexpected Gmail request");
     }
   });

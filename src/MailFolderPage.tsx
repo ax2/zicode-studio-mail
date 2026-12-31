@@ -3,7 +3,7 @@ import { useCallback, useState, type SetStateAction } from "react";
 import type { Invoke } from "./index";
 import { readInboxPage } from "./mail-inbox-page";
 
-export type InboxFeedback = string | { draft: string };
+export type InboxFeedback = string | { draft: string } | { body: string };
 type Failure = "unavailable" | "folder" | "messages";
 type LocalRead = Failure | "pending" | null;
 

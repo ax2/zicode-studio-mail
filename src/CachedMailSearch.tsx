@@ -8,6 +8,7 @@ import { useAutomaticBodyDownload } from "./mail-body-download";
 import { useAutoRead } from "./mail-auto-read";
 import { useSearchDraft } from "./use-search-draft";
 import { needsInlineImages } from "./mail-body-images";
+import { cachedBodyFailure } from "./mail-body-scope";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t } from "@zicode/studio-sdk";
@@ -452,7 +453,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
       return;
     }
     setReading(original ? { ...original, refreshing: true } : { hit, status: "loading" });
-    const mayDownloadBody = download ? undefined : autoDownload.begin();
+    const mayDownloadBody = resultButton && !download ? autoDownload.begin() : undefined;
     function mayDownloadAutomatically() {
       const policy = automaticRead.current;
       const knownDenied = hit.account === policy.current ? policy.canDownloadFromCurrent === false
@@ -496,7 +497,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
           return;
         }
       }
-      const message = remoteRead ? access.error(reason) : t("Could not access local mail data.");
+      const message = remoteRead ? access.error(reason) : t(cachedBodyFailure(reason));
       if (original) {
         request.canDownload = previous?.canDownload ?? false;
         setReading(original);
@@ -638,7 +639,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setReadAccessAttempt(attempt => attempt + 1);
       }}>{t("Retry saved mail connection")}</button>}
       {reading.status === "missing" && <>
-        {!needsConnection && <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>}
+        {!needsConnection && !reading.error && <p>{t(readingAccess ? "This message is not available offline. Download it explicitly to read it." : "No message body is saved on this device.")}</p>}
         {readingAccess && !draftError?.refresh && <button className="ui-button" type="button"
           aria-disabled={!canDownloadReading || undefined} aria-describedby={needsConnection ? connectionHint : undefined}
           onClick={() => void open(reading.hit, "download")}>
