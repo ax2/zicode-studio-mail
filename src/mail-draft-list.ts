@@ -29,9 +29,12 @@ export function checkNewDraft(draft: Draft, existing: Draft[]) {
 }
 
 // Older hosts omit the owner. An explicit owner must always match the requested account.
+export function matchesDraftAccount(row: object, account: string) {
+  return (!("account" in row) || row.account === account) && (!("accountId" in row) || row.accountId === account);
+}
+
 export function validDraftList(rows: Draft[], account: string) {
-  return validRows(rows, validDraft) && rows.every(row =>
-    (!("account" in row) || row.account === account) && (!("accountId" in row) || row.accountId === account));
+  return validRows(rows, validDraft) && rows.every(row => matchesDraftAccount(row, account));
 }
 
 // Validate the entire snapshot before replacing editor state. Dropping a bad

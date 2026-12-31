@@ -71,10 +71,13 @@ it("checks the submitted text, keeps later edits and saves against the confirmed
   expect(screen.queryByText(/later edits/)).toBeNull();
 });
 
-it("does not accept a matching draft id and next revision from a different account", async () => {
+it.each([
+  { account: "other" }, { accountId: "other" }, { account: "one", accountId: "other" },
+  { account: "other", accountId: "one" }, { accountId: null },
+])("rejects a matching draft id and next revision with invalid ownership (%#)", async owner => {
   setLocale("en");
   const { invoke, read, write } = source([saved]);
-  write.mockResolvedValueOnce({ id: saved.id, revision: next.revision, account: "other" });
+  write.mockResolvedValueOnce({ id: saved.id, revision: next.revision, ...owner });
   render(<Mail invoke={invoke} />);
   await screen.findByRole("button", { name: saved.subject });
   await click(saved.subject);
