@@ -35,8 +35,8 @@ function DraftPreview({text}:{text:string}){
   </section>;
 }
 
-export function MailDelivery({invoke,id,address,draft,configured,provider="alibaba",onReturnToEditor,onGmailGrantLost}:{
-  provider?:Provider; invoke:Invoke; id:string; address:string; draft:Draft; configured:boolean;
+export function MailDelivery({invoke,id,address,draft,configured,blocked=false,provider="alibaba",onReturnToEditor,onGmailGrantLost}:{
+  provider?:Provider; invoke:Invoke; id:string; address:string; draft:Draft; configured:boolean; blocked?:boolean;
   onReturnToEditor?: () => void;
   onGmailGrantLost?:(loss:GmailGrantLoss)=>void;
 }){
@@ -86,9 +86,10 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
     heading.scrollIntoView?.({ block: "start", inline: "nearest" });
   }, [review]);
 
+  const canSend = configured && !blocked && !deliveryLocked && check === "ready" && !busy;
   async function submit() {
     const owner = active.current;
-    if (!owner || !review || locked.current || deliveryLocked || check !== "ready" || !configured) return;
+    if (!owner || !review || locked.current || !canSend) return;
     const current = () => active.current === owner;
     locked.current = true;
     setBusy(true);
@@ -128,7 +129,7 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
   const errorText = error?.grantLoss && configured && onGmailGrantLost
     ? t("This draft was not sent. Review it again before sending.") : error?.text;
   return <section aria-label={t("Send saved draft")}>
-    {!deliveryLocked&&<button className="ui-button" ref={reviewButton} type="button" disabled={!configured || check !== "ready" || busy || !draft.recipient.trim()}
+    {!deliveryLocked&&<button className="ui-button" ref={reviewButton} type="button" disabled={!canSend || !draft.recipient.trim()}
       aria-expanded={review} aria-controls={review ? reviewId : undefined} onClick={event => {
         if (!review) reviewOrigin.current = event.currentTarget;
         setError(null);setReview(true);
@@ -150,7 +151,7 @@ export function MailDelivery({invoke,id,address,draft,configured,provider="aliba
       {Boolean(draft.attachments?.length)&&<ul aria-label={t("Attachments")}>
         {draft.attachments?.map(file=><li key={file.id} translate="no">{file.name} ({file.size} B)</li>)}
       </ul>}
-      <button className="ui-button" type="button" disabled={!configured || check !== "ready" || busy} onClick={()=>void submit()}>{t(reminder ? "Send without attachments" : "Confirm and send email")}</button>
+      <button className="ui-button" type="button" disabled={!canSend} onClick={()=>void submit()}>{t(reminder ? "Send without attachments" : "Confirm and send email")}</button>
       <button className="ui-button" type="button" onClick={event => {
         setReview(false);
         if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) reviewButton.current?.focus({ preventScroll: true });
