@@ -32,6 +32,27 @@ async function setup(query: string, intercept?: (req: Record<string, unknown>, n
   return { requests, list };
 }
 
+it("copies the two selected source parts to a forward and keeps them through an edit", async () => {
+  const { requests, list } = await setup("Editorial");
+  await open(/^Editorial calendar.*editor@/);
+  const create = await forward();
+  fireEvent.click(read().getByLabelText("Include attachments (2)"));
+  await act(async () => { fireEvent.click(create); });
+  expect(requests.filter(row => row.kind === "forwardWithAttachmentsV1")).toEqual([
+    { kind: "forwardWithAttachmentsV1", accountId: "demo-a", uid: 1, uidValidity: 1,
+      folder: "INBOX", parts: [{ id: 0, selection: "editor-outline" }, { id: 1, selection: "editor-checklist" }] },
+  ]);
+  expect(screen.queryByText(/checklist.txt \(/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Draft attachments (2)" }));
+  expect(screen.getByText(/checklist.txt \(/)).toBeTruthy();
+  fireEvent.change(subject(), { target: { value: "Updated" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save draft" })); });
+  const [saved] = await list("demo-a");
+  expect(saved.revision).toBe(2);
+  expect(saved.attachments?.map(file => file.name)).toEqual(["outline.txt", "checklist.txt"]);
+  expect(await list("demo-g")).toEqual([]);
+});
+
 it.each([
   { name: /^设计评审安排.*writer@/, query: "设计", title: "设计评审安排", quote: "> 本周五",
     message: { accountId: "demo-g", id: "2" } },
@@ -41,7 +62,8 @@ it.each([
   const { requests, list } = await setup(query);
   await open(name);
   const create = await forward();
-  expect(read().getByText("The forward draft quotes saved text. Attachments are not included.")).toBeTruthy();
+  expect(read().queryByText(/The forward draft quotes/)).toBeNull();
+  expect(read().getByLabelText("Include attachments (1)")).toHaveProperty("checked", false);
   fireEvent.change(subject(), { target: { value: "Unsaved message" } });
   const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   await act(async () => { fireEvent.click(create); });

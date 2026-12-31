@@ -84,6 +84,14 @@ export function memoryMail(): Invoke {
         return { revision };
       }
       case "sampleDraftAttachment": return updateSampleFile(list, r);
+      case "sampleForward": {
+        const attachments = (r.files as { name: string; text: string }[]).map(file => ({
+          id: crypto.randomUUID(), name: file.name, size: new TextEncoder().encode(file.text).length,
+        }));
+        const draft = { id: crypto.randomUUID(), revision: 1, recipient: "", subject: String(r.subject), body: String(r.body), attachments };
+        drafts.set(account, [draft, ...list]);
+        return structuredClone(draft);
+      }
       case "save": {
         const previous = list.find(item => item.id === r.id);
         if (r.id ? !previous || previous.revision !== r.revision : r.revision !== 0) throw Error("mail_conflict");

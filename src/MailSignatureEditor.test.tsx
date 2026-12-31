@@ -152,5 +152,10 @@ it("selects the source signature on a cross-account reply and leaves the caret a
   await waitFor(()=>expect(document.activeElement).toBe(body()));
   expect(body().value).toBe("\n\n-- \nbeta reply");
   expect(body().selectionStart).toBe(0);
+  fireEvent.change(body(), { target: { value: "Note\n\n-- \nbeta reply" } });
+  fireEvent.change(body(), { target: { value: "\n\n-- \nbeta reply" } });
+  expect(warnsBeforeLeaving()).toBe(true);
+  fireEvent.change(body(), { target: { value: "" } });
+  expect(warnsBeforeLeaving()).toBe(false);
   expect(invoke.mock.calls.some(([q])=>q.kind==="send" || q.kind==="save")).toBe(false);
 });

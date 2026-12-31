@@ -259,9 +259,12 @@ it("keeps a conflicting edit after a failed copy and prevents duplicate saves wh
   const pending = new Promise(resolve => { finish = resolve; });
   const save = vi.fn().mockImplementationOnce(refuseUpdate).mockRejectedValueOnce(Error("mail_storage"))
     .mockReturnValueOnce(pending);
-  const { invoke } = draftHost(save, () => [copy, newer]);
+  // The first write really failed: only the successful retry creates a copy.
+  const reload = vi.fn().mockReturnValueOnce([newer]).mockReturnValueOnce([copy, newer]);
+  const { invoke } = draftHost(save, reload);
   await conflict();
   await click(copyLabel);
+  expect(reload).toHaveBeenCalledOnce();
   expect(screen.getByText("Could not access local mail data.")).toBeTruthy();
   expect(screen.getByLabelText("Message body")).toHaveProperty("value", text.body);
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
@@ -271,6 +274,7 @@ it("keeps a conflicting edit after a failed copy and prevents duplicate saves wh
   expect(save).toHaveBeenCalledTimes(3);
   expect(button.matches(":disabled")).toBe(true);
   await act(async () => finish(copy));
+  expect(reload).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("button", { name: text.subject, pressed: true })).toBeTruthy();
   expect(invoke).toHaveBeenLastCalledWith({ kind: "drafts", account: "local" });
   expect(screen.queryByRole("alert")).toBeNull();

@@ -6,18 +6,22 @@ import { DatabaseSync } from "node:sqlite";
 const content = readFileSync(new URL("../dev/sample-note.txt", import.meta.url));
 const metadata = { id: "sample-note-v1", name: "sample-note.txt", size: content.byteLength };
 
-function checkFile(directory, { account, id }, attached) {
+function storedFiles(directory, { account, id }) {
   const db = new DatabaseSync(join(directory, "fixture.sqlite3"), { readOnly: true });
   try {
-    const rows = db.prepare("SELECT id,name,content FROM draft_attachments WHERE scope='dev' AND account=? AND draft=?")
+    return db.prepare("SELECT id,name,content FROM draft_attachments WHERE scope='dev' AND account=? AND draft=? ORDER BY rowid")
       .all(account, id);
-    assert.equal(rows.length, attached ? 1 : 0);
-    if (attached) {
-      assert.equal(rows[0].id, metadata.id);
-      assert.equal(rows[0].name, metadata.name);
-      assert.deepEqual(Buffer.from(rows[0].content), content);
-    }
   } finally { db.close(); }
+}
+
+function checkFile(directory, draft, attached) {
+  const rows = storedFiles(directory, draft);
+  assert.equal(rows.length, attached ? 1 : 0);
+  if (attached) {
+    assert.equal(rows[0].id, metadata.id);
+    assert.equal(rows[0].name, metadata.name);
+    assert.deepEqual(Buffer.from(rows[0].content), content);
+  }
 }
 
 export async function reviewSampleDraftFile(session, directory) {
@@ -64,4 +68,21 @@ export async function reviewSampleDraftFile(session, directory) {
     }
   });
   console.log("Verified fixed sample bytes, draft revisions, account isolation, restart and deletion");
+}
+
+export async function reviewMixedAttachments(call, directory, account, draft) {
+  const target = { kind: "sampleDraftAttachment", account, id: draft.id, revision: draft.revision };
+  const original = storedFiles(directory, target);
+  assert.deepEqual(original.map(file => file.id), draft.attachments.map(file => file.id));
+  assert.ok(original.length > 0);
+  assert.equal((await call({ ...target, action: "remove" })).error, "mail_conflict");
+  assert.deepEqual((await call({ ...target, action: "add" })).data, { changed: true, revision: draft.revision + 1 });
+  const combined = storedFiles(directory, target);
+  assert.equal(combined.length, original.length + 1);
+  assert.deepEqual(combined.slice(0, -1), original);
+  assert.equal(combined.at(-1).id, metadata.id);
+  assert.deepEqual(Buffer.from(combined.at(-1).content), content);
+  assert.deepEqual((await call({ ...target, revision: draft.revision + 1, action: "remove" })).data,
+    { changed: true, revision: draft.revision + 2 });
+  assert.deepEqual(storedFiles(directory, target), original);
 }

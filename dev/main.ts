@@ -1,3 +1,4 @@
+import { loadStudioSettings, addStudioSettingsButton } from "../sdk/standalone-settings";
 import { setupMailApp, type Invoke } from "../src";
 import { setLocale } from "@zicode/studio-sdk";
 import { provider, withSamples } from "./fixtures";
@@ -6,8 +7,13 @@ import { previewSampleText } from "./sample-attachments";
 import { sampleReadControl } from "./sample-read-actions";
 import { sampleDraftControl } from "./sample-draft-actions";
 
+const studio = await loadStudioSettings();
+if (studio.theme) {
+  document.documentElement.dataset.theme = studio.theme;
+  document.documentElement.style.colorScheme = ["night", "midnight", "dawn"].includes(studio.theme) ? "dark" : "light";
+}
 const native = import.meta.env.MODE === "native";
-const zh = new URLSearchParams(location.search).get("lang") !== "en";
+const zh = (new URLSearchParams(location.search).get("lang") ?? studio.locale) !== "en";
 setLocale(zh ? "zh-CN" : "en");
 document.documentElement.lang = zh ? "zh-CN" : "en";
 const link = document.querySelector<HTMLAnchorElement>("#language")!;
@@ -35,3 +41,6 @@ const app = setupMailApp(withSamples(local), provider(false, local), provider(tr
 app.renderNavigation(document.getElementById("directory")!);
 app.renderContent(document.getElementById("app")!);
 import.meta.hot?.dispose(() => app.destroy());
+
+const removeSettings = addStudioSettingsButton(document.querySelector("#shell")!);
+import.meta.hot?.dispose(removeSettings);
