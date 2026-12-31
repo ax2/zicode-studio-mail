@@ -1,4 +1,4 @@
-import type { ComponentType, Ref } from "react";
+import { useState, type ComponentType, type Ref } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 
@@ -27,4 +27,14 @@ export function MailDraftAttachments({ draft, actionRef, disabled, onChange, inv
         }))}>{t("Remove attachment")}</button>
     </div>)}
   </>;
+}
+
+export function SampleDraftFiles({ files }: { files: NonNullable<Draft["attachments"]> }) {
+  const [open, setOpen] = useState(false);
+  return <div>
+    <button type="button" className="ui-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {t("Draft attachments ({count})").replace("{count}", String(files.length))}
+    </button>
+    {open && files.map(file => <div key={file.id} translate="no">{file.name} ({file.size} B)</div>)}
+  </div>;
 }

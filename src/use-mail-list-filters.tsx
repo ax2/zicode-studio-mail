@@ -1,4 +1,4 @@
-import { type Ref, useCallback, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 
 type List = "search" | [account: string, folder: string];
@@ -22,8 +22,9 @@ export function useMailListFilters<T extends { unread?: boolean }>(
   const showUnread = unread || rows.some(row => typeof row.unread === "boolean");
   const showFiles = attachments || rows.some(row => typeof attachmentFlag(row) === "boolean");
   const showCount = rows.length > 0 && (attachments || (search && unread));
-  const controls = <>
-    {(showUnread || showFiles) && <div className="mail-list-filters">
+  const controls = (selectAll?: ReactNode) => <>
+    {(selectAll || showUnread || showFiles) && <div className="mail-list-filters">
+      {selectAll}
       {showUnread && <label>
         <input type="checkbox" ref={unread ? activeFilter : undefined} checked={unread}
           onChange={event => setSelected({ key, unread: event.target.checked, attachments })} />

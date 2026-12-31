@@ -1,5 +1,6 @@
 import type { Invoke } from "./index";
 import type { SearchFilters } from "./MailSearchViews";
+import { sameView, saveView } from "./mail-view-save";
 
 export type SavedView = { id: string; name: string; filters: SearchFilters };
 export type ViewList = { views: SavedView[]; selected?: string | null; supportsExpectedName?: boolean };
@@ -7,28 +8,27 @@ export type ViewAction = { kind: "list" } | { kind: "save"; name: string; filter
   | { kind: "rename"; id: string; name: string; expectedName?: string }
   | { kind: "delete"; id: string; expectedName?: string };
 
-function sameView(a: SavedView, b: SavedView) {
-  return a.name === b.name && a.filters.folder === b.filters.folder && a.filters.sender === b.filters.sender &&
-    a.filters.start === b.filters.start && a.filters.end === b.filters.end;
-}
-
 export async function requestViews(invoke: Invoke, account: string, previous: ViewList,
-  action: ViewAction, isCurrent: () => boolean) {
+  action: ViewAction, isCurrent: () => boolean, checkOnly = false) {
   async function send(action: ViewAction) {
     const result = await invoke<ViewList>({ kind: "searchViews", account, action });
     const ids = new Set<string>();
-    if (!Array.isArray(result?.views)) throw Error("mail_storage");
+    const names = new Set<string>();
+    if (!Array.isArray(result?.views) || ("account" in result && result.account !== account)) throw Error("mail_storage");
     for (const row of result.views) {
-      if (typeof row?.id !== "string" || !row.id || ids.has(row.id) || typeof row.name !== "string" ||
+      if (typeof row?.id !== "string" || !row.id.trim() || ids.has(row.id) || typeof row.name !== "string" ||
+        ("account" in row && row.account !== account) || names.has(row.name) ||
         !row.name.trim() || !row.filters || ![row.filters.sender, row.filters.folder, row.filters.start, row.filters.end]
           .every(field => typeof field === "string")) throw Error("mail_storage");
       ids.add(row.id);
+      names.add(row.name);
     }
     if (result.selected != null && !ids.has(result.selected)) throw Error("mail_storage");
     return result;
   }
 
-  if (action.kind === "save" || action.kind === "list") return { result: await send(action), conflict: false };
+  if (action.kind === "save") return saveView(action, previous, send, isCurrent, checkOnly);
+  if (action.kind === "list") return { result: await send(action), conflict: false };
   const original = previous.views.find(row => row.id === action.id);
   if (!original) throw Error("mail_view_missing");
 

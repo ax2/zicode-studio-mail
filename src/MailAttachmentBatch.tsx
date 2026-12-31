@@ -1,18 +1,18 @@
-import { createContext, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
+import { useAttachmentBatchSource } from "./use-attachment-batch-source";
 import { MailActionIcon } from "./MailActionIcon";
 import type { Invoke } from "./index";
 import type { MessageRef } from "./MailAttachments";
-import { type AttachmentPosition, positionSuffix } from "./mail-attachment-names";
+import { type AttachmentSource, MailAttachmentOrigin } from "./MailAttachmentOrigin";
+import { MailAttachmentQueueRecovery } from "./MailAttachmentQueueRecovery";
+import { positionSuffix } from "./mail-attachment-names";
 
 const LIMIT = 20;
-type Item = {
-  name: string;
-  position?: AttachmentPosition;
+type Item = AttachmentSource & {
   selection: string;
   part: number;
   message: MessageRef;
-  description: string;
   invoke: Invoke;
 };
 type BatchPlan = {
@@ -31,6 +31,7 @@ const QueueContext = createContext<{
   items: Item[];
   busy: boolean;
   limit: number;
+  recovery: ReactNode;
   toggle(item: Item): void;
   prepare(): Promise<void>;
 } | null>(null);
@@ -64,56 +65,55 @@ function batchError(error: unknown): string {
   }
 }
 
-export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; children: ReactNode }) {
+export function MailAttachmentBatch({ invoke, children, workspaceActive = true }: {
+  invoke: Invoke;
+  children: ReactNode;
+  workspaceActive?: boolean;
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const [review, setReview] = useState<Review>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const source = useMemo(() => ({
-    invoke, active: false, locked: false, batchId: undefined as string | undefined,
-  }), [invoke]);
+  const [warning, setWarning] = useState<{ text: string; accounts: Set<string> }>();
+  const { source, busy, begin } = useAttachmentBatchSource(invoke, items, review?.items, account => {
+    setItems(previous => previous.filter(item => item.message.accountId !== account));
+    setReview(undefined);
+    // Attachments added after a failed preview did not cause its warning.
+    setWarning(previous => previous?.accounts.has(account) ? undefined : previous);
+  });
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
 
   useLayoutEffect(() => {
     // Retire only the queue. Remounting its children would discard an open editor.
-    source.active = true;
     setItems(previous => previous.length ? [] : previous);
     setReview(undefined);
-    setBusy(false);
-    setError("");
-    return () => {
-      source.active = false;
-      const batchId = source.batchId;
-      source.batchId = undefined;
-      if (batchId) void source.invoke({ kind: "cancel", batchId }).catch(() => {});
-    };
-  }, [source]);
+    setWarning(undefined);
+  }, [invoke]);
 
   useEffect(() => {
     if (!review || !dialog.current || dialog.current.open) return;
     if (typeof dialog.current.showModal === "function") dialog.current.showModal();
     else dialog.current.setAttribute("open", "");
-  }, [review]);
+  }, [review, workspaceActive]);
 
   async function prepare(replace?: Review) {
     if (!source.active || source.locked || source.batchId !== replace?.plan.batchId) return;
     const snapshot = replace ? replace.items.filter((_, i) => needsSave(replace, i)) : items;
     if (!snapshot.length) return;
-    source.locked = true;
-    setBusy(true);
-    setError("");
+    const task = begin();
+    setWarning(undefined);
     try {
       const plan = await source.invoke<BatchPlan | null>({
         kind: "prepare", items: snapshot.map(({ name, selection }) => ({ name, selection })),
       });
       if (plan === null) return;
       if (typeof plan?.batchId !== "string" || !plan.batchId.trim()) throw Error("mail_attachment_invalid_plan");
-      const obsolete = !source.active || source.batchId !== replace?.plan.batchId;
+      const obsolete = !task.current() || source.batchId !== replace?.plan.batchId;
       if (obsolete || !Array.isArray(plan.rows) || plan.rows.length !== snapshot.length ||
-          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() || typeof row.conflict !== "boolean")) {
-        await source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
+          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() ||
+            /[\\/]/.test(row.fileName) || typeof row.conflict !== "boolean")) {
+        // A stalled release must not keep the user locked out of the local queue.
+        void source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         if (!obsolete) throw Error("mail_attachment_invalid_plan");
         return;
       }
@@ -125,11 +125,11 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
       source.batchId = plan.batchId;
       setReview({ plan, items: snapshot, rows: snapshot.map(() => ({ status: "pending" })), committed: false });
     } catch (reason) {
-      if (source.active && replace) setReview({ ...replace, error: batchError(reason) });
-      else if (source.active) setError(batchError(reason));
+      if (!task.current()) return;
+      if (replace) setReview({ ...replace, error: batchError(reason) });
+      else setWarning({ text: batchError(reason), accounts: new Set(snapshot.map(item => item.message.accountId)) });
     } finally {
-      source.locked = false;
-      if (source.active) setBusy(false);
+      task.finish();
     }
   }
 
@@ -137,10 +137,6 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     if (!source.active || !review || source.locked) return;
     const batchId = review.plan.batchId;
     source.batchId = undefined;
-    if (review.committed) {
-      const processed = new Set(review.items.filter((_, index) => review.rows[index].status !== "failed").map(item => item.selection));
-      setItems(previous => previous.filter(item => !processed.has(item.selection)));
-    }
     setReview(undefined);
     void source.invoke({ kind: "cancel", batchId }).catch(() => {});
   }
@@ -161,17 +157,19 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
     const { items: sources, plan, committed } = review;
     const indices = review.rows.flatMap((_, index) => needsSave(review, index) ? [index] : []);
     if (!indices.length) return;
-    source.locked = true;
-    setBusy(true);
+    const task = begin();
     try {
       if (!committed) {
         await source.invoke({ kind: "commit", batchId: plan.batchId, indices });
-        if (!source.active || source.batchId !== plan.batchId) return;
+        if (!task.current() || source.batchId !== plan.batchId) return;
+        const skipped = new Set(sources.filter((_, index) => review.rows[index].status === "skipped"));
+        if (skipped.size) setItems(previous => previous.filter(item => !skipped.has(item)));
         setReview({ ...review, committed: true, error: undefined });
       }
       for (const index of indices) {
-        if (!source.active || source.batchId !== plan.batchId) break;
+        if (!task.current() || source.batchId !== plan.batchId) break;
         const item = sources[index];
+        task.operation.downloading = item.message.accountId;
         let result: Review["rows"][number] = { status: "saved" };
         try {
           const receipt = await item.invoke<{ saved: boolean }>({
@@ -187,34 +185,44 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
           result = { status: "failed", error: batchError(reason),
             reselect: code === "mail_attachment_exists" || code === "mail_attachment_batch_changed" };
         }
-        if (source.active) setReview(current => current?.plan === plan ? {
+        if (!task.current()) return;
+        task.operation.downloading = undefined;
+        if (result.status === "saved") setItems(previous => previous.filter(entry => entry !== item));
+        if (source.batchId !== plan.batchId) break;
+        setReview(current => current?.plan === plan ? {
           ...current, rows: current.rows.map((row, rowIndex) => rowIndex === index ? result : row),
         } : current);
       }
     } catch (reason) {
-      if (source.active) setReview(current => current?.plan === plan
+      if (task.current()) setReview(current => current?.plan === plan
         ? { ...current, error: batchError(reason) } : current);
     } finally {
-      source.locked = false;
-      if (source.active) setBusy(false);
+      task.finish();
     }
   }
 
   const reselect = review?.error || review?.rows.some(row => row.reselect);
+  function remove(selection: string) {
+    if (!source.active || source.locked || source.batchId) return;
+    setItems(previous => previous.filter(item => item.selection !== selection));
+    if (items.length === 1) setWarning(undefined);
+  }
+
+  const recovery = workspaceActive && warning && items.length > 0 ? <MailAttachmentQueueRecovery error={warning.text} items={items}
+    onRemove={remove} onRetry={() => void prepare()} onDismiss={() => setWarning(undefined)} /> : null;
   return <QueueContext.Provider value={{
-    items, busy: busy || Boolean(review), limit: LIMIT,
+    items, busy: busy || Boolean(review), limit: LIMIT, recovery,
     toggle: item => {
-      if (source.active && !source.locked && !source.batchId) {
-        setItems(previous => previous.some(existing => existing.selection === item.selection)
-          ? previous.filter(existing => existing.selection !== item.selection)
-          : previous.length < LIMIT ? [...previous, item] : previous);
-      }
+      if (!source.active || source.locked || source.batchId) return;
+      if (!items.length) setWarning(undefined);
+      setItems(previous => previous.some(existing => existing.selection === item.selection)
+        ? previous.filter(existing => existing.selection !== item.selection)
+        : previous.length < LIMIT ? [...previous, item] : previous);
     },
     prepare,
   }}>
     {children}
-    {error && <p role="alert">{error}</p>}
-    {review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
+    {workspaceActive && review && <dialog ref={dialog} aria-labelledby={heading} className="ui-card mail-attachment-batch"
       onCancel={event => { event.preventDefault(); close(); }}>
       <h2 id={heading} ref={reviewHeading} tabIndex={-1}>{t("Preview attachment filenames")}</h2>
       {review.error && <p role="alert">{review.error}</p>}
@@ -225,15 +233,17 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
           const row = review.rows[index];
           const suffix = positionSuffix(item.position);
           const actionLabel = (action: string) => suffix ? `${action} ${item.name}${suffix}` : undefined;
+          const details = `${heading}-item-${index}`;
           return <li key={item.selection}>
-            <p><strong translate="no">{item.description}</strong>{" · "}
-              <bdi translate="no">{item.name}</bdi>{suffix}{" → "}
-              <strong translate="no">{plan.fileName}</strong>
-              {plan.conflict && <>{" "}<span className="ui-badge">{t("Name conflict")}</span></>}
-            </p>
+            <div id={details}>
+              <MailAttachmentOrigin item={item}>
+                {" → "}<strong translate="no"><bdi>{plan.fileName}</bdi></strong>
+                {plan.conflict && <>{" "}<span className="ui-badge">{t("Name conflict")}</span></>}
+              </MailAttachmentOrigin>
+            </div>
             {!review.committed ? <label>
               <input type="checkbox" checked={row.status === "skipped"} disabled={busy}
-                aria-label={actionLabel(t("Skip attachment"))}
+                aria-label={actionLabel(t("Skip attachment"))} aria-describedby={details}
                 onChange={event => {
                   const status = event.currentTarget.checked ? "skipped" : "pending";
                   setReview(current => current && { ...current, rows: current.rows.map((entry, i) => i === index ? { status } : entry) });
@@ -244,7 +254,7 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
                 : row.status === "failed" ? row.error : t("Saving attachment…")}
             </p>}
             {row.status === "failed" && <button className="ui-button ui-button--ghost" type="button" disabled={busy}
-              aria-label={actionLabel(t("Remove attachment from queue"))}
+              aria-label={actionLabel(t("Remove attachment from queue"))} aria-describedby={details}
               onClick={event => discardFailed(index, event.currentTarget)}>{t("Remove attachment from queue")}</button>}
           </li>;
         })}
@@ -262,13 +272,18 @@ export function MailAttachmentBatch({ invoke, children }: { invoke: Invoke; chil
   </QueueContext.Provider>;
 }
 
+// Compact actions live in the host toolbar. Keep their warning inside the mail workspace.
+export function MailAttachmentBatchNotice() {
+  return useMailAttachmentBatch()?.recovery ?? null;
+}
+
 export function MailAttachmentBatchButton({ compact = false }: { compact?: boolean }) {
   const batch = useMailAttachmentBatch();
   if (!batch?.items.length) return null;
   const label = t("Review queued attachments ({count})").replace("{count}", String(batch.items.length));
-  return <button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
+  return <><button className={compact ? "ui-button ui-button--secondary ui-button--sm" : "ui-button ui-button--secondary"}
     type="button" disabled={batch.busy} aria-label={label} title={label}
     onClick={() => void batch.prepare()}>
     {compact ? <><MailActionIcon kind="attachments" /><span>{batch.items.length}</span></> : label}
-  </button>;
+  </button>{!compact && batch.recovery}</>;
 }
