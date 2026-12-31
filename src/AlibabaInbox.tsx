@@ -1,5 +1,6 @@
 import { MailFolderEditor } from "./MailFolderEditor";
-import { folderPageReader, type InboxFeedback, MailFolderPlaceholder } from "./MailFolderPage";
+import { type InboxFeedback, MailFolderPlaceholder, useFolderPage } from "./MailFolderPage";
+import { readInboxPage } from "./mail-inbox-page";
 import { readMailDirectory } from "./mail-directory-read";
 import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
@@ -90,6 +91,7 @@ export function mailError(error:unknown) {
     mail_connect:"Could not connect to the mail server. Your local data is unchanged.",
     mail_draft_unconfirmed: unconfirmedDraft,
     mail_directory_invalid: "The folder list could not be verified. Refresh it again.",
+    mail_page_invalid: "Could not verify the message list. Try again.",
     mail_storage:"Could not access local mail data.",
   };
   return t(messages[code]??"Mail operation failed. Check the account and try again.");
@@ -122,7 +124,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   const canReadFromServer = configured && !readRejected;
   const [credentialPending, setCredentialPending] = useState(true);
   const [credentialError, setCredentialError] = useState("");
-  const [page,setPage]=useState<Page|null>(null),[body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
+  const { page, setPage, localRead, failPage, readFolderPage } = useFolderPage<Page>(invoke, id, "imap", pageSize);
+  const [body,setBody]=useState<Body|null>(null),[selected,setSelected]=useState<MessageRef|null>(null);
   const [attachmentRefresh, setAttachmentRefresh] = useState<MessageRef | null>(null);
   const list = useMailListFilters(page?.messages, [id, folder], row =>
     selected?.uidValidity === page?.uidValidity && (selected?.folder ?? "INBOX") === folder &&
@@ -204,7 +207,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     void checkCredentialStatus(epoch);
     const savedFolder = activeFolder.current;
     const limit = activePageSize.current;
-    const readCachedPage = (directory: string) => invoke<Page>({
+    const readCachedPage = (directory: string) => readInboxPage<Page>(invoke, "imap", {
       kind: "cachedPage", accountId: id, limit,
       ...(directory === "INBOX" ? {} : { folder: directory }),
     });
@@ -225,13 +228,13 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
           const restoredInbox = await readCachedPage("INBOX");
           if (isCurrent()) setPage(restoredInbox);
         } catch (error) {
-          if (isCurrent() && mailErrorCode(error) !== "mail_cache_empty") setError(mailError(error));
+          if (isCurrent() && mailErrorCode(error) !== "mail_cache_empty") failPage();
         }
       } else if (inbox.status === "fulfilled") setPage(inbox.value);
-      else if (mailErrorCode(inbox.reason) !== "mail_cache_empty") setError(mailError(inbox.reason));
+      else if (mailErrorCode(inbox.reason) !== "mail_cache_empty") failPage();
     }finally{if(isCurrent()){lock.current=false;setActivity(null)}}})();
     return()=>{live.current=false;generation.current++}
-  },[id,invoke,applyCredentialStatus,applySavedFolders,checkCredentialStatus,setFolder]);
+  },[id,invoke,applyCredentialStatus,applySavedFolders,checkCredentialStatus,setFolder,setPage,failPage]);
   async function run<T>(
     work:(isCurrent:()=>boolean)=>Promise<T>, apply:(value:T)=>void,
     { reportError, scopeCurrent, activity = "blocking", readError = false }: {
@@ -271,7 +274,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     let fallback = "";
     async function cachedFirstPage() {
       try {
-        return await req<Page>("cachedPage", {cursor:null,...args});
+        return await readInboxPage<Page>(invoke, "imap", { kind: "cachedPage", accountId: id, cursor: null, ...args });
       } catch (error) {
         if (mailErrorCode(error) === "mail_cache_empty") return null;
         throw error;
@@ -282,7 +285,9 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       if (!network && !cursor) return {page:await cachedFirstPage(),append:false,interrupted:null};
       let synced: Page;
       try {
-        synced = await req<Page>(network?"sync":"cachedPage",{cursor,...args});
+        const result = await readInboxPage<Page>(invoke, "imap", { kind: network ? "sync" : "cachedPage", accountId: id, cursor, ...args });
+        if (!result) throw Error("mail_page_invalid");
+        synced = result;
       } catch (error) {
         const code = mailErrorCode(error);
         if (network && !cursor && !page && imapAvailabilityErrors.has(code) && isCurrent()) {
@@ -304,7 +309,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
         // The initial sync page is already committed. The older-mail gap is saved for the next refresh.
         return {page:synced,append:false,interrupted:code};
       }
-      return {page:synced,append:Boolean(cursor),interrupted:null};
+      return {page:synced,append:cursor !== null && cursor.uidValidity === synced.uidValidity,interrupted:null};
     };
     const apply = ({page:p,append,interrupted}: Awaited<ReturnType<typeof work>>) => {
       if (target !== folder) setFolder(target);
@@ -365,7 +370,6 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
   function retrySavedFolders() {
     void run(() => readMailDirectory(invoke, id, "cachedFolders"), applySavedFolders, { reportError: () => setSavedFoldersState("failed") });
   }
-  const readFolderPage = folderPageReader<Page>(invoke, id, "imap", pageSize, setPage, setError);
   function refreshFolders(revision?: string, change?: FolderChange) {
     return run(async isCurrent => {
       const { rows, moved } = revision && change ? await changeFolder<Folder>(invoke, id, revision, change, folders)
@@ -387,7 +391,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       setLocalBodyFailed(false);
       setCatchUpInterrupted(false);
       setOnline(false);
-      await readFolderPage(next.current, isCurrent, Boolean(change));
+      await readFolderPage(next.current, isCurrent, change ? "folder" : "unavailable");
     }, () => {}, { readError: true });
   }
   const cacheWait = useMailBodyWait(invoke, id);
@@ -476,7 +480,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
     if (action.kind !== "read" && (moveSupport !== true || (action.kind === "trash" ? !trash : !destination))) return;
     async function readManagedPage(kind: "sync" | "cachedPage") {
       const limit = activePageSize.current;
-      const next = await req<Page | null>(kind, { folder, limit, cursor: null }).catch(reason => {
+      const next = await readInboxPage<Page>(invoke, "imap", { kind, accountId: id, folder, limit, cursor: null }).catch(reason => {
         if (kind === "cachedPage" && mailErrorCode(reason) === "mail_cache_empty") return null;
         throw reason;
       });
@@ -510,6 +514,16 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
         managementSelection.clear(uids);
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;
+      },
+      () => {
+        managementSelection.clear();
+        failPage("messages");
+        setSelected(null);
+        setBody(null);
+        setAttachmentRefresh(null);
+        setLocalBodyFailed(false);
+        setOnline(false);
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
       },
     ), () => {}, { scopeCurrent, readError: true });
   }
@@ -580,8 +594,8 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
             {page.next&&<button className="ui-button" type="button" onClick={()=>load(loadOlderFromServer,page.next)}>
               {t(olderPageFallback ? "Load older saved messages" : "Load older messages")}
             </button>}
-          </>:<MailFolderPlaceholder feedback={error}
-            retry={() => void run(isCurrent => readFolderPage(folder, isCurrent, true), () => {})} />}
+          </>:<MailFolderPlaceholder state={localRead}
+            retry={reason => void run(isCurrent => readFolderPage(folder, isCurrent, reason), () => {})} />}
         </>}
         reader={selected && chosen && <article aria-label={t("Selected message")}><MailMessageHeader unread={chosen.unread} details={alibabaHeader(chosen, body?.summary)} />
              <MailStar message={{ accountId: id, ...selected }} starred={chosen.starred} subject={chosen.subject} />
