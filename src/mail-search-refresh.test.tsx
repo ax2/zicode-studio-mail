@@ -116,8 +116,9 @@ it("refreshes even an empty result set without credentials, ignores repeated cli
 
 it("retains a starred page offset and falls back to the first page only if the cache shrank", async () => {
   const { search } = await workspace(true);
-  search.mockResolvedValueOnce({ ...original, more: true }).mockResolvedValueOnce(changed)
-    .mockResolvedValueOnce({ items: [], more: false }).mockResolvedValueOnce(original);
+  const first = { items: [hit(1, "First result")], more: false };
+  search.mockResolvedValueOnce({ ...first, more: true }).mockResolvedValueOnce(changed)
+    .mockResolvedValueOnce({ items: [], more: false }).mockResolvedValueOnce(first);
   fireEvent.click(button("Unsynced stars"));
   fireEvent.click(await screen.findByRole("button", { name: "Next" }));
   await screen.findByText("Updated result");
@@ -131,6 +132,7 @@ it("retains a starred page offset and falls back to the first page only if the c
 
 it("retains folder, filters and keyword during a cache-only refresh", async () => {
   const { search } = await workspace();
+  search.mockResolvedValue({ items: [{ ...hit(0, "First result"), folder: "Archive" }], more: false });
   fireEvent.change(screen.getByLabelText("Search IMAP folder"), { target: { value: "Archive" } });
   fireEvent.click(button("Filters and saved searches"));
   fireEvent.change(screen.getByLabelText("Filter by sender"), { target: { value: "Lin" } });
