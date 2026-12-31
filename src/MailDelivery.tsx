@@ -1,25 +1,18 @@
-import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from "react";
 import {t} from "@zicode/studio-sdk";
 import { needsAttachmentReminder } from "./attachment-reminder";
 import {gmailError, type GmailGrantLoss} from "./GmailInbox";
 import {mailError} from "./AlibabaInbox";
 import type {Draft,Invoke} from "./index";
+import { deliveryScope, type DeliveryOutcome, MailDeliverySession } from "./mail-delivery-session";
 type Provider = "gmail" | "alibaba";
-type Outcome = "accepted" | "rejected" | "unknown" | "not_submitted" | null;
-type Receipt = { status: unknown } | null;
 
 const unsentErrors = new Set([
   "gmail_invalid_draft", "gmail_draft_changed", "gmail_confirmation_required", "gmail_permission_denied",
   "gmail_reauthorize", "gmail_client_not_configured", "gmail_credentials_disabled", "mail_invalid_recipient",
   "mail_invalid_draft", "mail_password_missing", "mail_draft_changed", "mail_credentials_disabled",
 ]);
-const deliveryOutcome = (status: unknown, provider: Provider): Exclude<Outcome, null> => {
-  if (status === "accepted" || status === "rejected") return status;
-  if (provider === "alibaba" && status === "not_submitted") return status;
-  return "unknown";
-};
-const receiptOutcome = (record: Receipt, provider: Provider): Outcome =>
-  record === null || record?.status === null ? null : deliveryOutcome(record?.status, provider);
+
 function DraftPreview({text}:{text:string}){
   const [expanded,setExpanded]=useState(false);
   const id=useId();
@@ -35,16 +28,19 @@ function DraftPreview({text}:{text:string}){
   </section>;
 }
 
-export function MailDelivery({invoke,id,address,draft,configured,blocked=false,provider="alibaba",onReturnToEditor,onGmailGrantLost}:{
-  provider?:Provider; invoke:Invoke; id:string; address:string; draft:Draft; configured:boolean; blocked?:boolean;
+export function MailDelivery({session,invoke,id,address,draft,configured,blocked=false,provider="alibaba",onReturnToEditor,onGmailGrantLost}:{
+  session?: MailDeliverySession; provider?:Provider; invoke:Invoke; id:string; address:string; draft:Draft; configured:boolean; blocked?:boolean;
   onReturnToEditor?: () => void;
   onGmailGrantLost?:(loss:GmailGrantLoss)=>void;
 }){
-  const [outcome, setOutcome] = useState<Outcome>(null);
+  const deliveries = useMemo(() => session ?? new MailDeliverySession(), [session]);
+  const scope = useMemo(() => deliveryScope(provider, id, draft.id ?? "", draft.revision), [provider, id, draft.id, draft.revision]);
+  const state = useSyncExternalStore(deliveries.subscribe, () => deliveries.current(scope.key));
+  const busy = state === "sending";
+  const outcome = busy ? null : state;
   const [check, setCheck] = useState<"pending" | "retrying" | "ready" | "failed">("pending");
   const [attempt, setAttempt] = useState(0);
   const [review, setReview] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; grantLoss?: GmailGrantLoss } | null>(null);
   const deliveryLocked = outcome !== null && outcome !== "not_submitted";
   const explain = provider === "gmail" ? gmailError : mailError;
@@ -53,29 +49,31 @@ export function MailDelivery({invoke,id,address,draft,configured,blocked=false,p
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const reviewOrigin = useRef<HTMLButtonElement | null>(null);
   const active = useRef<symbol | null>(null);
-  const locked = useRef(false);
-  const readReceipt = useCallback(() => invoke<Receipt>({
-    kind: "delivery", accountId: id, draftId: draft.id, revision: draft.revision,
-  }), [invoke, id, draft.id, draft.revision]);
+  const readReceipt = useCallback(async () =>
+    scope.outcome(await invoke({ kind: "delivery", ...scope.request })), [invoke, scope]);
 
   useEffect(() => {
     const owner = Symbol();
     active.current = owner;
-    setCheck(attempt === 0 ? "pending" : "retrying");
     setReview(false);
     setError(null);
-    void readReceipt().then(record => {
-      if (active.current !== owner) return;
-      // An empty local read cannot prove that an uncertain send did not happen.
-      setOutcome(previous => receiptOutcome(record, provider) ?? previous);
+    if (deliveries.current(scope.key) === "sending") {
+      // On re-entry the original request still owns the result.
       setCheck("ready");
-    }).catch(() => {
-      if (active.current !== owner) return;
-      setCheck("failed");
-      setError({ text: t("Could not check local delivery status.") });
-    });
+    } else {
+      setCheck(attempt === 0 ? "pending" : "retrying");
+      void readReceipt().then(result => {
+        if (active.current !== owner) return;
+        deliveries.observe(scope.key, result);
+        setCheck("ready");
+      }).catch(() => {
+        if (active.current !== owner) return;
+        setCheck("failed");
+        setError({ text: t("Could not check local delivery status.") });
+      });
+    }
     return () => { if (active.current === owner) active.current = null; };
-  }, [readReceipt, attempt, provider]);
+  }, [readReceipt, attempt, deliveries, scope]);
 
   useLayoutEffect(() => {
     const origin = reviewOrigin.current;
@@ -86,40 +84,37 @@ export function MailDelivery({invoke,id,address,draft,configured,blocked=false,p
     heading.scrollIntoView?.({ block: "start", inline: "nearest" });
   }, [review]);
 
-  const canSend = configured && !blocked && !deliveryLocked && check === "ready" && !busy;
+  const canSend = !!draft.id && configured && !blocked && !deliveryLocked && check === "ready" && !busy;
   async function submit() {
     const owner = active.current;
-    if (!owner || !review || locked.current || !canSend) return;
+    if (!owner || !review || !canSend || !deliveries.begin(scope.key)) return;
     const current = () => active.current === owner;
-    locked.current = true;
-    setBusy(true);
+    let result: DeliveryOutcome = "unknown";
     setError(null);
     setReview(false);
     try {
-      const reply = await invoke<{ status: unknown }>({
-        kind: "send", accountId: id, draftId: draft.id, revision: draft.revision, confirmed: true,
-      });
-      if (current()) setOutcome(deliveryOutcome(reply?.status, provider));
+      const reply = await invoke({ kind: "send", ...scope.request, confirmed: true });
+      result = scope.outcome(reply) ?? "unknown";
     } catch (error) {
       if (!current()) return;
       // Receipt recovery can only read the local journal for this revision.
       try {
-        const stored = receiptOutcome(await readReceipt(), provider);
-        if (!current()) return;
-        if (stored) setOutcome(stored);
-        else {
+        const stored = await readReceipt();
+        if (stored) result = stored;
+        else if (current()) {
           const code = String(error).replace(/^Error:\s*/, "");
           if (unsentErrors.has(code)) {
+            result = null;
             const grantLoss = provider === "gmail" && code === "gmail_reauthorize" ? "connection" :
               provider === "gmail" && code === "gmail_permission_denied" ? "sending" : undefined;
             if (grantLoss) onGmailGrantLost?.(grantLoss);
             setError({ text: explain(error), grantLoss });
-          } else setOutcome("unknown");
+          }
         }
-      } catch { if (current()) setOutcome("unknown"); }
+      } catch { result = "unknown"; }
     } finally {
-      if (current()) setBusy(false);
-      locked.current = false;
+      // Settle the original revision even when another draft is now open.
+      deliveries.finish(scope.key, result);
     }
   }
 
@@ -134,7 +129,7 @@ export function MailDelivery({invoke,id,address,draft,configured,blocked=false,p
         if (!review) reviewOrigin.current = event.currentTarget;
         setError(null);setReview(true);
       }}>{t("Review before sending")}</button>}
-    {review&&!deliveryLocked&&<section className="mail-send-review" id={reviewId} aria-label={t("Confirm sending email")}>
+    {review&&!busy&&!deliveryLocked&&<section className="mail-send-review" id={reviewId} aria-label={t("Confirm sending email")}>
       <h3 ref={reviewHeading} tabIndex={-1}>{t("Send this saved draft now?")}</h3>
       {reminder && <div className="mail-attachment-reminder">
         <strong role="alert">{t("This draft mentions an attachment, but no files are attached.")}</strong>

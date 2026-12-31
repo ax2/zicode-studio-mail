@@ -22,6 +22,7 @@ import { checkNewDraft, readDrafts } from "./mail-draft-list";
 import { draftDeletePrompt } from "./mail-draft-delete";
 import { MailDraftDeleteButton } from "./MailDraftDeleteButton";
 import {MailDelivery} from "./MailDelivery";
+import { MailDeliverySession } from "./mail-delivery-session";
 import { DraftRecoveryAutoFocus, useDraftSaveShortcut } from "./use-draft-save-shortcut";
 import { MailDraftList } from "./MailDraftList";
 import { MailAccountManagement, type MailAccount, type MailConnection } from "./MailAccountManagement";
@@ -80,8 +81,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
   const panePreferences = useMailPanePreferences(preferencesTransport);
   const readingLayout = panePreferences.value.layout;
   const folderRefresh = useFolderRefreshPreference(preferencesTransport);
-  const profile = useMemo<{ invoke: Invoke; retries: MailboxRetries }>(
-    () => ({ invoke, retries: new Map() }), [invoke],
+  const profile = useMemo<{ invoke: Invoke; retries: MailboxRetries; deliveries: MailDeliverySession }>(
+    () => ({ invoke, retries: new Map(), deliveries: new MailDeliverySession() }), [invoke],
   );
   const searchPane = useRef<HTMLDivElement>(null);
   const [searchTargets, setSearchTargets] = useState<SearchTargets | null>(null);
@@ -707,8 +708,8 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       {edit.attachments?.map(file=><div key={file.id}>{file.name} ({file.size} B) <button className="ui-button" type="button" disabled={dirty} onClick={event=>startAttachment(event.currentTarget,file.id)}>{t("Remove attachment")}</button></div>)}
     </div>}
     {!isolated&&gmail&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} provider="gmail" invoke={gmail} id={account} address={owner.address} draft={edit}
-      configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
-    {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account} blocked={providerBusy}/>}
+      session={profile.deliveries} configured={gmailAuthorization?.send === true} onGmailGrantLost={gmailGrantLost}/>}
+    {!isolated&&alibaba&&owner&&savedDraftReady&&!dirty&&<MailDelivery session={profile.deliveries} onReturnToEditor={() => composeBody.current?.focus()} key={JSON.stringify([account,edit.id,edit.revision])} invoke={alibaba} id={account} address={owner.address} draft={edit} configured={passwordOwner===account} blocked={providerBusy}/>}
     {savedDraftReady && !conflict && <MailDraftDeleteButton drafts={drafts} edit={edit} onDelete={deleteDraft} />}</fieldset>}
     </div>
     </DraftRecoveryAutoFocus.Provider>
