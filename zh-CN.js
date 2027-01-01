@@ -9,6 +9,7 @@ export default {
   "Attachment exceeds the preview limit.": "附件超出预览大小限制。",
   "Preview unavailable for this format.": "此格式暂不支持预览。",
   "Could not preview this attachment. You can still save it.": "无法预览此附件，仍可另存。",
+  "Could not verify this attachment. Close the preview and try again.": "无法确认附件来源。请关闭预览后重试。",
   "Close mail search": "关闭邮件搜索",
   "Refresh cached results": "刷新本地搜索结果",
   "Refreshing cached results…": "正在刷新本地搜索结果…",
