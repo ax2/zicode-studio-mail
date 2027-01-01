@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { Invoke } from "./index";
 import type { MailAccount } from "./MailAccountManagement";
 import {
-  confirmsSignature, different, emptySignatures, signatureSnapshot, type MailSignatures, type SignatureCheck,
+  confirmsSignature, different, signaturesFor, signatureSnapshot, type MailSignatures, type SignatureCheck,
 } from "./mail-signature-snapshot";
 
 type Current = () => boolean;
@@ -14,7 +14,7 @@ export function useSignatureEdit(owner: MailAccount | undefined, invoke: Invoke,
   const [edit, setEdit] = useState<MailSignatures | null>(null);
   const [submitted, setSubmitted] = useState<MailSignatures | null>(null);
   const [review, setReview] = useState<Review | null>(null);
-  const saved = owner?.signatures ?? emptySignatures;
+  const saved = signaturesFor(owner);
   const changed = edit !== null && (different(edit, saved) || (submitted !== null && different(edit, submitted)));
 
   const reset = useCallback(() => {

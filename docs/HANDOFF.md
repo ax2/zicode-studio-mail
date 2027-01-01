@@ -4,6 +4,8 @@
 
 ## 从哪里开始
 
+[邮箱 v0.1.6 的改动和宿主接入要求](v0.1.6.md)。复核稳定包时以最新正式 Release 的标签、提交及资产摘要为准。下方 2026-12-27 的记录保留作历史基线。
+
 2026-12-27 核对的正式版本为 [v0.1.5](https://github.com/ax2/zicode-studio-mail/releases/tag/v0.1.5)，发布提交 [452136d0f0](https://github.com/ax2/zicode-studio-mail/commit/452136d0f075b8ef55eaedad415761398fa50719)。新开发先获取远端 main，再确认对应 Issue 和 PR 的最新提交。复现已发布版本时使用标签。
 
 建议单独开一个邮箱独立会话。只改本仓，先读 [AGENTS.md](../AGENTS.md) 和 [计划](PLAN.md)。从 [Project #4](https://github.com/users/ax2/projects/4) 按 Repository 筛选 ax2/zicode-studio-mail，核对模块、负责会话、优先级与依赖。无需复制另一台机器的会话、开发缓存或整套桌面仓库。

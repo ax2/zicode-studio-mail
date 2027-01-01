@@ -107,3 +107,64 @@ it.each([undefined, {}, { views: [null] }, { views: [view, view] }])("blocks del
   expect(screen.getByRole("alert").textContent).toContain("Could not update saved searches");
   expect(select().selectedOptions[0].textContent).toBe(view.name);
 });
+
+it.each([
+  { accountId: "b" }, { account: "a", accountId: "b" }, { accountId: null }, { accountId: "" },
+])("rejects a foreign list or any conflicting row before displaying filters (%j)", async owner => {
+  const foreign = { ...view, id: "foreign", name: "Other account", ...owner };
+  const invoke = vi.fn().mockResolvedValueOnce({ ...owner, views: [view] })
+    .mockResolvedValueOnce({ views: [view, foreign], selected: view.id })
+    .mockResolvedValueOnce({ account: "a", accountId: "a", views: [{ ...view, accountId: "a" }] });
+  render(<MailSearchViews {...props} invoke={invoke} />);
+  const toggle = () => click("Filters and saved searches");
+  for (let n = 0; n < 2; n++) {
+    await toggle();
+    expect(screen.queryByLabelText("Saved searches")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run saved search" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    await toggle();
+  }
+  await toggle();
+  expect(select().options).toHaveLength(2);
+  expect(invoke.mock.calls).toEqual([[list], [list], [list]]);
+});
+
+it.each(["rename", "delete"])("never uses another account's identical preflight to authorize %s", async operation => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [view] })
+    .mockResolvedValueOnce({ views: [{ ...view, accountId: "b" }] });
+  await open(invoke);
+  if (operation === "rename") {
+    await startRename();
+    await click("Save");
+    expect(screen.getByLabelText("View name")).toHaveProperty("value", proposed.name);
+  } else {
+    await click("Delete view");
+    await click("Confirm deletion");
+  }
+  expect(invoke.mock.calls).toEqual([[list], [list]]);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(select().value).toBe(view.id);
+});
+
+it("does not adopt a foreign rename response with the expected new name", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [view], supportsExpectedName: true })
+    .mockResolvedValueOnce({ views: [proposed], selected: view.id, account: "a", accountId: "b" });
+  await open(invoke);
+  await startRename();
+  await click("Save");
+  expect(screen.getByLabelText("View name")).toHaveProperty("value", proposed.name);
+  expect(select().selectedOptions[0].textContent).toBe(view.name);
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+it("does not confirm deletion using a different account's empty list", async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ views: [view], supportsExpectedName: true })
+    .mockResolvedValueOnce({ views: [], accountId: "b" });
+  await open(invoke);
+  await click("Delete view");
+  await click("Confirm deletion");
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(select().value).toBe(view.id);
+  expect(invoke.mock.calls).toEqual([[list], [{ ...list, action: { kind: "delete", id: view.id, expectedName: view.name } }]]);
+});

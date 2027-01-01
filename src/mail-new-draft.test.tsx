@@ -43,7 +43,13 @@ it.each([
   ["Alibaba", "Reply", null],
   ["Alibaba", "Forward", { ...created, recipient: undefined }],
   ["Gmail", "Reply", { ...created, id: original.id }],
+  ["Gmail", "Reply", { ...created, account: "b" }],
+  ["Alibaba", "Reply", { ...created, accountId: "b" }],
+  ["Gmail", "Reply", { ...created, account: "a", accountId: "b" }],
   ["Alibaba", "Forward", undefined],
+  ["Alibaba", "Forward", { ...created, recipient: "", accountId: "b" }],
+  ["Gmail", "Forward", { ...created, recipient: "", attachments: [{ id: "extra", name: "extra.txt", size: 8 }] }],
+  ["Gmail", "Forward", created],
 ] as const)("does not replace unsaved edits with an invalid %s %s result (%#)", async (provider, action, receipt) => {
   const { local, transport, confirm } = setup(provider === "Gmail", receipt);
   fireEvent.click(await screen.findByRole("button", { name: /Morning meeting/ }));

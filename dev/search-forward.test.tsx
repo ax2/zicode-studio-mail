@@ -156,3 +156,25 @@ it("does not start forwarding if the user switches messages during discard confi
   expect(requests.some(r => r.kind === "forwardDraft")).toBe(false);
   expect(subject().value).toBe("Keep my changes");
 });
+
+it.each(["account", "unexpected files"])("keeps the previous account and edits on a mismatched %s result", async mode => {
+  const { list, requests } = await setup("设计", async (req, next) => {
+    const result = await next<Draft>(req);
+    if (req.kind === "forwardWithAttachmentsV1") return { ...result, account: "demo-a" };
+    if (req.kind === "forwardDraft") return { ...result, attachments: [{ id: "extra", name: "extra.txt", size: 6 }] };
+    return result;
+  });
+  await open(/^设计评审安排.*writer@/);
+  const create = await forward();
+  if (mode === "account") fireEvent.click(read().getByLabelText("Include attachments (1)"));
+  fireEvent.change(subject(), { target: { value: "Still editing" } });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await act(async () => { fireEvent.click(create); });
+  expect(subject().value).toBe("Still editing");
+  expect(screen.getByLabelText<HTMLSelectElement>("Mail account").value).toBe("demo-a");
+  expect(read().getByRole("alert").textContent).toContain("Could not confirm the new draft");
+  expect(await list("demo-a")).toEqual([]);
+  expect(await list("demo-g")).toHaveLength(1);
+  expect(requests.filter(q => ["forwardDraft", "forwardWithAttachmentsV1", "send", "read"].includes(String(q.kind))))
+    .toHaveLength(1);
+});

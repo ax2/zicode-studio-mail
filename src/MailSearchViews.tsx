@@ -68,8 +68,12 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   const [name, setName] = useState("");
   const toggle = useRef<HTMLButtonElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLElement>(null);
+  const showResult = useRef<boolean | null>(null);
   useLayoutEffect(() => {
     // Drop the previous account's editor and recovery state before accepting another request.
+    showResult.current = null;
     setMode(undefined);
     setName("");
     setError(undefined);
@@ -84,10 +88,15 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
   }, [account, invoke]);
   useLayoutEffect(() => {
     if (busy) return;
+    const reveal = showResult.current;
+    showResult.current = null;
+    if (reveal === false) return;
     const target = mode === "save" || mode === "rename" ? nameField.current :
-      error === "changed" || error === "missing" ? selector.current ?? toggle.current : null;
+      error === "changed" || error === "missing" ? selector.current ?? toggle.current :
+      reveal && !mode ? toggle.current : null;
     if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
-  }, [mode, busy, error]);
+    if (reveal) feedback.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [mode, busy, error, recovered]);
   const view = views.find(item => item.id === selected);
   const { sender, start, end, folder } = filters;
   const active = Boolean(sender.trim() || start || end);
@@ -106,6 +115,9 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
     if (pending.current) return;
     const key = { account, invoke };
     pending.current = key;
+    const origin = confirmation.current;
+    const pane = origin?.closest(".mail-list-mode, .mail-inbox-messages");
+    const offset = pane?.scrollTop;
     const isCurrent = () => pending.current === key;
     const action: ViewAction = kind === "list" ? { kind } : kind === "save"
       ? retry ?? { kind, name: name.trim(), filters: { sender: sender.trim(), start, end, folder } }
@@ -133,15 +145,17 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
       }
       setSelected(result.selected ?? "");
       setMode(undefined);
-      const doc = toggle.current?.ownerDocument;
-      if (kind !== "list" && doc && (doc.activeElement === doc.body || doc.activeElement === nameField.current)) {
-        toggle.current?.focus();
-      }
     } catch (cause) {
       if (!isCurrent()) return;
       setError(String(cause).includes("mail_view_duplicate") ? "duplicate" : "failed");
     } finally {
       if (isCurrent()) {
+        // A disabled control can lose focus. Respect a later edit, scroll or panel change.
+        if (origin) {
+          const doc = origin.ownerDocument;
+          showResult.current = origin === confirmation.current && !origin.closest("[hidden]") &&
+            pane?.scrollTop === offset && (doc.activeElement === doc.body || origin.contains(doc.activeElement));
+        }
         pending.current = null;
         setBusy(false);
       }
@@ -174,6 +188,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
       {dateError}
       <button type="button" className="ui-button ui-button--sm" onClick={openFilters}>{t("Edit dates")}</button>
     </div>}
+    {open && recovered && <small ref={feedback} role="status">{t("A view with the same name and filters is saved on this device.")}</small>}
     {open && <div className="mail-view-editor">
       <div className="mail-search-filters">
         <label>{t("Filter by sender")}<input className="ui-input" maxLength={128} value={sender}
@@ -209,7 +224,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
         </>}
       </div>
       {folderMissing && mode !== "save" && <small role="status">{t("This folder is not in the local directory. Refresh the directory to use this view.")}</small>}
-      {mode && <div className="mail-view-actions mail-view-confirm">
+      {mode && <div ref={confirmation} className="mail-view-actions mail-view-confirm">
         {mode === "delete" ? <small id={deletePrompt}>
           <strong><bdi translate="no">{view?.name}</bdi></strong> · {t("Delete only the view? Messages will be kept.")}
         </small> :
@@ -231,8 +246,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
         <button type="button" className="ui-button ui-button--sm" disabled={busy} onClick={() => { edit(); toggle.current?.focus(); }}>{t("Cancel")}</button>
       </div>}
       {busy && <small role="status">{t("Loading…")}</small>}
-      {recovered && <small role="status">{t("A view with the same name and filters is saved on this device.")}</small>}
-      {error && <small role="alert" id={errorId}>
+      {error && <small ref={feedback} role="alert" id={errorId}>
         {error === "changed" && view && <><strong><bdi translate="no">{view.name}</bdi></strong> · </>}
         {t(viewErrors[error])}
       </small>}

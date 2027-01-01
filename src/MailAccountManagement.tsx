@@ -14,6 +14,7 @@ export type MailAccount = {
   displayName?: string;
   isDefault?: boolean;
   remoteImages?: boolean;
+  imageBlock?: import("./mail-image-preference").ImageBlock;
   signatures?: import("./MailSignatureEditor").MailSignatures;
   draftCount?: number;
 };
@@ -117,7 +118,7 @@ function AccountConnection({ account, provider, invoke, loss, disabled, onAuthor
 }
 
 export function MailAccountManagement({ accounts, current, gmail, alibaba, gmailLoss, alibabaReadRejected,
-  connectionRevision, feedback, busy, addingBlocked, onOpen, onAdd, onAction }: {
+  connectionRevision, feedback, workspaceActive, busy, addingBlocked, onOpen, onAdd, onAction }: {
   accounts: MailAccount[];
   current: string;
   gmail?: Invoke;
@@ -126,6 +127,7 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
   alibabaReadRejected: (id: string) => boolean;
   connectionRevision: (id: string) => number;
   feedback: { id: string; message: string; error: boolean } | null;
+  workspaceActive: boolean;
   busy: boolean;
   addingBlocked: boolean;
   onOpen: (id: string, authorization?: boolean) => void;
@@ -176,7 +178,8 @@ export function MailAccountManagement({ accounts, current, gmail, alibaba, gmail
                   disabled={busy}
                   onAuthorize={() => onOpen(account.id, true)}
                 />
-                <MailAccountActions account={account} provider={name} busy={addingBlocked} canDisconnect={!!providerTransport}
+                <MailAccountActions account={account} provider={name} workspaceActive={workspaceActive}
+                  busy={addingBlocked} canDisconnect={!!providerTransport}
                   onAction={onAction} onRemoved={() => heading.current?.focus()} />
                 {feedback?.id === account.id && <p role={feedback.error ? "alert" : "status"}>{feedback.message}</p>}
               </li>

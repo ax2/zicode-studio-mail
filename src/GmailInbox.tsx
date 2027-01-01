@@ -1,10 +1,16 @@
-import { MailFolderEditor, changeFolder, type FolderChange } from "./MailFolderEditor";
+import { MailFolderEditor } from "./MailFolderEditor";
+import { type InboxFeedback, MailFolderPlaceholder, useFolderPage } from "./MailFolderPage";
+import { readInboxPage } from "./mail-inbox-page";
+import { readMailDirectory } from "./mail-directory-read";
+import { changeFolder, type FolderChange, UnconfirmedFolderChange } from "./mail-folder-change";
 import { MailStar } from "./MailStars";
 import { nextMessage, useMailBodyPrefetch } from "./mail-body-prefetch";
 import { useSearchReadChange } from "./SearchReadAction";
 import { useAutoRead } from "./mail-auto-read";
 import { useAutomaticBodyDownload } from "./mail-body-download";
-import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
+import { cancelledBodyLookup } from "./mail-body-wait";
+import { useInboxBodyWait } from "./use-inbox-body-wait";
+import { cachedBodyFailure, readMailBody, unverifiableMessage } from "./mail-body-scope";
 import { type InlineMailImage, needsInlineImages } from "./mail-body-images";
 import { MailDraftActionButton } from "./MailActionIcon";
 import { unconfirmedDraft } from "./mail-draft-list";
@@ -14,7 +20,7 @@ import { MailBody } from "./MailBody";
 import { MailListActions } from "./MailListActions";
 import { legacyMailSentAt, type MailHeaderFields, MailMessageHeader, MailMessageListHeading } from "./MailMessageHeader";
 import { useMailListFilters } from "./use-mail-list-filters";
-import { loadedUnreadCount, MailboxDirectory, MailInboxLayout, type MailReadingLayout } from "./MailInboxLayout";
+import { directoryAfterChange, loadedUnreadCount, MailboxDirectory, MailInboxLayout, MailInboxReader, type MailReadingLayout } from "./MailInboxLayout";
 import {MailDisconnect} from "./MailDisconnect";
 import { forwardMessage, MailDraftActions, MailDraftWarning, MailMessageActions, MailMessageCheckbox, type MailManagementAction, type MailManagementReceipt, mailManagementError, reconcileMailMutation, useMailMessageSelection } from "./MailMessageActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -75,6 +81,9 @@ export function gmailError(e: unknown): string {
     case "gmail_rate_limited":return t("Google has limited requests. Try again later.");
     case "gmail_network":return t("Could not connect to the mail server. Your local data is unchanged.");
     case "mail_draft_unconfirmed":return t(unconfirmedDraft);
+    case "mail_directory_invalid":return t("The folder list could not be verified. Refresh it again.");
+    case "mail_body_invalid":return t(unverifiableMessage);
+    case "mail_page_invalid":return t("Could not verify the message list. Try again.");
     case "mail_storage":
     case "gmail_storage":return t("Could not access local mail data.");
     default:return t("Mail operation failed. Check the account and try again.");
@@ -94,7 +103,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   folderRefreshInterval?: FolderRefreshInterval;
   openDefaultBrowserSettings?: () => Promise<void>;
 }) {
-  const [savedGrant,setGrant]=useState<Grant>(none),[page,setPage]=useState<Page|null>(null);
+  const { page, setPage, localRead, failPage, readFolderPage } = useFolderPage<Page>(invoke, id, "gmail", pageSize);
+  const [savedGrant,setGrant]=useState<Grant>(none);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const confirmingClientRemoval = useRef(false);
@@ -124,6 +134,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   };
   const [cachedLabelsFailed, setCachedLabelsFailed] = useState(false);
   const [staleAttachments, setStaleAttachments] = useState(() => new Set<string>());
+  const activeMessage = useRef(message);
+  activeMessage.current = message;
   const activeBody = useRef(body);
   activeBody.current = body;
   useEffect(() => {
@@ -133,11 +145,15 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       items: current.items.map(item => item.id === body.id ? { ...item, hasAttachments: true } : item),
     });
   }, [body]);
-  const [localBodyFailed, setLocalBodyFailed] = useState(false);
+  const [localBodyError, setLocalBodyError] = useState("");
   const [replyRefresh,setReplyRefresh]=useState(false);
-  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<string | { draft: string }>("");
+  const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<InboxFeedback>("");
   const notice = typeof feedback === "string" ? feedback : "";
   const [pageRecovery, setPageRecovery] = useState<{ cursor: string; next: "refresh" | "cache" } | null>(null);
+  const cacheWait = useInboxBodyWait<Body>(invoke, id, label);
+  const refreshing = busy === "background-sync";
+  const bodyError = typeof feedback !== "string" && "body" in feedback ? feedback.body : localBodyError;
+  const readerBusy = cacheWait.opening || (Boolean(busy) && !refreshing);
   const epoch=useRef(0),operation=useRef("init"),grantCallback=useRef(onGrant);
   const activeLabel = useRef(label);
   const cachedNavigation = useRef(0);
@@ -213,14 +229,14 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     setLabels([]);setCachedLabelsFailed(false);
     const savedLabel = activeLabel.current;
     const limit = activePageSize.current;
-    const readCachedPage = (directory: string) => invoke<Page | null>({
+    const readCachedPage = (directory: string) => readInboxPage<Page>(invoke, "gmail", {
       kind: "cachedPage", accountId: id, cursor: null, limit,
       ...(directory === "INBOX" ? {} : { label: directory }),
     });
     void Promise.allSettled([
       invoke<Grant>({kind:"status",accountId:id}),
       readCachedPage(savedLabel),
-      invoke<Label[]|null>({kind:"cachedLabels",accountId:id}),
+      readMailDirectory(invoke, id, "cachedLabels"),
     ]).then(async ([s,p,l])=>{
       if(epoch.current!==gen)return;
       if(l.status==="fulfilled"&&Array.isArray(l.value))setLabels(l.value);
@@ -238,11 +254,11 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         try {
           const inbox = await readCachedPage("INBOX");
           if (epoch.current === gen) setPage(inbox);
-        } catch (error) {
-          if (epoch.current === gen && s.status === "fulfilled") setNotice(gmailError(error));
+        } catch {
+          if (epoch.current === gen) failPage();
         }
       } else if (p.status === "fulfilled") setPage(p.value);
-      else if (s.status === "fulfilled") setNotice(gmailError(p.reason));
+      else failPage();
       if (epoch.current === gen) { operation.current="";setBusy(""); }
     });
     return () => {
@@ -251,7 +267,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       signInAttempt.current = null;
       if (attemptId) void invoke({ kind: "cancelConnect", accountId: id, attemptId }).catch(() => {});
     };
-  },[id,invoke,saveGrant,setLabel]);
+  },[id,invoke,saveGrant,setLabel,setPage,failPage]);
   async function run<T>(
     kind: string,
     task: (isCurrent: () => boolean) => Promise<T>,
@@ -277,6 +293,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       apply(value);
       return true;
     } catch (error) {
+      if (error instanceof UnconfirmedFolderChange) return false;
       if (isCurrent() && kind !== "cachedLabels") {
         const code = gmailErrorCode(error);
         if (kind === "status") {
@@ -284,7 +301,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           setSavedGrantUnavailable(unavailable);
           if (unavailable) return false;
         }
-        if (code === "mail_draft_unconfirmed") setNotice({ draft: gmailError(error) });
+        if (kind === "read" && code === "mail_body_invalid") setNotice({ body: unverifiableMessage });
+        else if (code === "mail_draft_unconfirmed") setNotice({ draft: gmailError(error) });
         else setNotice(kind === "manage" ? mailManagementError(error, reason => gmailErrorCode(reason) === "gmail_network"
           ? t("The mail server could not be reached. Check the refreshed list before retrying.") : gmailError(reason)) : gmailError(error));
         onError?.(code);
@@ -403,7 +421,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   ) {
     const resumeFromCache = append && serverPage && !server;
     let fallback = "";
-    const readPage = (position: string | null) => invoke<Page | null>({
+    const readPage = (position: string | null) => readInboxPage<Page>(invoke, "gmail", {
       kind: server ? "list" : "cachedPage", accountId: id, label: selected, cursor: position, limit: pageSize,
     });
     const navigation = cachedNavigation.current;
@@ -416,7 +434,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
             const next = cursor ?? page?.nextCursor;
             if (next) setPageRecovery({ cursor: next, next: "cache" });
             if (!cursor && !page) {
-              const cached = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: selected, cursor: null, limit: pageSize }).catch(() => null);
+              const cached = await readInboxPage<Page>(invoke, "gmail", { kind: "cachedPage", accountId: id, label: selected, cursor: null, limit: pageSize }).catch(() => null);
               if (cached && isCurrent()) {
                 fallback = gmailError(error);
                 return cached;
@@ -447,10 +465,13 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         const refreshed = items && page ? { items, nextCursor: page.nextCursor } : p;
         setPage(refreshed);
         const retained = selected === label
-          ? refreshed?.items.find(item => item.id === message?.id)
+          ? refreshed?.items.find(item => item.id === activeMessage.current?.id)
           : undefined;
         setMessage(retained ?? null);
-        if (!retained) setBody(null);
+        if (!retained) {
+          cacheWait.abandon();
+          setBody(null);
+        }
       }
       else if (p) {
         setPage(old => {
@@ -485,36 +506,38 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       automatic && (() => automatic() && activeLabel.current === selected && cachedNavigation.current === navigation));
   }
   const refreshFolderNow = useMailboxRefresh(JSON.stringify([id, label]),
-    grant.connected && grant.read ? folderRefreshInterval : undefined, Boolean(busy),
+    grant.connected && grant.read ? folderRefreshInterval : undefined, Boolean(busy) || cacheWait.opening,
     isCurrent => load(true, null, label, false, undefined, isCurrent));
   function retryCachedLabels() {
-    void run("cachedLabels", () => invoke<Label[] | null>({ kind: "cachedLabels", accountId: id }), items => {
+    void run("cachedLabels", () => readMailDirectory(invoke, id, "cachedLabels"), items => {
       setLabels(items ?? []);
       setCachedLabelsFailed(false);
     });
   }
   function refreshLabels(revision?: string, change?: FolderChange) {
     return run("labels", async isCurrent => {
-      const items = revision && change ? await changeFolder<Label>(invoke, id, revision, change)
-        : await invoke<Label[]>({ kind: "labels", accountId: id });
+      const { rows, moved } = revision && change ? await changeFolder<Label>(invoke, id, revision, change, labels, true)
+        : { rows: await readMailDirectory(invoke, id, "labels"), moved: undefined };
       if (!isCurrent()) return;
-      setLabels(items);
+      setLabels(rows);
       setCachedLabelsFailed(false);
       window.dispatchEvent(new CustomEvent("studio-mail-directory-updated", { detail: id }));
-      if (label === "INBOX" || items.some(item => item.id === label)) return;
-      setLabel("INBOX");
+      const next = directoryAfterChange(rows, "gmail", label, collapsedBranches, moved);
+      if (next.collapsed) onCollapsedChange?.(next.collapsed);
+      if (next.current === label) return;
+      setLabel(next.current);
       setPage(null);
       setMessage(null);
       setBody(null);
       setReplyRefresh(false);
       setServerPage(false);
-      const inbox = await invoke<Page | null>({ kind: "cachedPage", accountId: id, label: "INBOX", cursor: null, limit: pageSize });
-      if (isCurrent()) setPage(inbox);
+      setLocalBodyError("");
+      await readFolderPage(next.current, isCurrent, change ? "folder" : "unavailable");
     }, () => {});
   }
   function acceptFreshBody(messageId: string, fresh: Body) {
     setBody(fresh);
-    setLocalBodyFailed(false);
+    setLocalBodyError("");
     setReplyRefresh(false);
     setStaleAttachments(previous => {
       if (!previous.has(messageId)) return previous;
@@ -525,7 +548,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }
   function refreshMessage(m: Message) {
     if (!grant.read) return;
-    void run("read", () => invoke<Body>({ kind: "read", accountId: id, id: m.id }),
+    void run("read", () => readMailBody<Body>(invoke, { accountId: id, id: m.id }, "read"),
       fresh => acceptFreshBody(m.id, fresh));
   }
   const autoRead = useAutoRead(autoMarkRead && grant.connected && grant.modify === true && !managementSelection.ids.length, JSON.stringify([id, label]), () => {
@@ -534,32 +557,40 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     }
   });
   function select(m: Message, mode: "open" | "cache" | "download" = "open") {
-    if (operation.current || (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
-    autoRead.begin(m.unread);
-    setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyFailed(false);
-    const mayDownload = mode === "open" ? autoDownload.begin() : undefined;
+    if (cacheWait.opening || (operation.current && (!refreshing || mode === "download")) ||
+      (mode === "open" && body && message?.id === m.id && staleAttachments.has(m.id))) return;
+    activeMessage.current = m;
+    setMessage(m);setBody(null);setReplyRefresh(false);setLocalBodyError("");
     const target = { accountId: id, id: m.id };
+    if (refreshing) {
+      autoRead.cancel();
+      void cacheWait.preview(() => readMailBody<Body>(invoke, target, "cachedBody"), setBody,
+        () => setMessage(null), error => setLocalBodyError(cachedBodyFailure(error)));
+      return;
+    }
+    autoRead.begin(m.unread);
+    const mayDownload = mode === "open" ? autoDownload.begin() : undefined;
     void run("read", async isCurrent => {
       if (mode !== "download") {
         let cached: Body | null;
         try {
-          const result = await cacheWait.read(invoke<Body | null>({ kind: "cachedBody", ...target }));
+          const result = await cacheWait.read(readMailBody<Body>(invoke, target, "cachedBody"));
           if (result === cancelledBodyLookup) return null;
           cached = result;
-        } catch {
-          if (isCurrent()) setLocalBodyFailed(true);
+        } catch (error) {
+          if (isCurrent()) setLocalBodyError(cachedBodyFailure(error));
           return { body: null, fresh: false };
         }
         const canRefresh = mayDownload?.() && isCurrent();
         if (cached) {
           if (!canRefresh || !needsInlineImages(cached)) return { body: cached, fresh: false };
           // Older cached HTML may reference MIME parts that were never collected.
-          return invoke<Body>({ kind: "read", ...target }).then(body => ({ body, fresh: true }),
+          return readMailBody<Body>(invoke, target, "read").then(body => ({ body, fresh: true }),
             () => ({ body: cached, fresh: false }));
         }
         if (!canRefresh) return { body: null, fresh: false };
       }
-      return { body: await invoke<Body>({ kind: "read", ...target }), fresh: true };
+      return { body: await readMailBody<Body>(invoke, target, "read"), fresh: true };
     }, result => {
       if (!result) { setMessage(null); return; }
       if (result.fresh && result.body) acceptFreshBody(m.id, result.body);
@@ -578,13 +609,13 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
   }
   useSearchReadChange((ref, unread) => {
     if (ref.accountId === id && "id" in ref) applyReadState([ref.id], unread);
-  });
+  }, !busy && page ? { account: id, provider: "gmail", folder: label, items: page.items } : null);
   function manage(action: MailManagementAction, ids: string[]) {
     if (!grant.modify || operation.current) return;
     autoRead.cancel();
     async function readManagedPage(kind: "list" | "cachedPage") {
       const limit = activePageSize.current;
-      const next = await invoke<Page | null>({ kind, accountId: id, label, cursor: null, limit });
+      const next = await readInboxPage<Page>(invoke, "gmail", { kind, accountId: id, label, cursor: null, limit });
       return { next, limit };
     }
     const write = action.kind === "trash" ? { kind: "trashMessages", ids }
@@ -617,6 +648,15 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
         return true;
       },
+      () => {
+        managementSelection.clear();
+        failPage("messages");
+        setMessage(null);
+        setBody(null);
+        setServerPage(false);
+        setPageRecovery(null);
+        window.dispatchEvent(new CustomEvent("studio-mail-cache-updated", { detail: id }));
+      },
     ), () => {});
   }
   const disconnected=!grant.connected;
@@ -626,23 +666,22 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     : grant.read === false ? (grant.send ? "Gmail is connected for sending only." : "Reconnect Gmail with the permission needed for this action.")
     : grant.send ? "Gmail is connected for reading and sending." : "Gmail is connected for reading.";
   const readFromServer = serverPage && !disconnected && grant.read === true;
-  const cacheWait = useMailBodyWait(invoke, id);
   const autoDownload = useAutomaticBodyDownload(autoDownloadMessageBody &&
     (serverPage || folderRefreshInterval !== undefined) && !disconnected && grant.read === true);
-  const prefetch = body && message && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
+  const prefetch = body && message && !cacheWait.cacheOnly && readFromServer && autoDownloadMessageBody && folderRefreshInterval !== undefined && !busy
     ? nextMessage(page?.items, message, (a, b) => a.id === b.id) : undefined;
   useMailBodyPrefetch(prefetch && JSON.stringify([id, label, prefetch.id]), async current => {
     if (!prefetch || operation.current) return;
     const ref = { accountId: id, id: prefetch.id };
-    const cached = await invoke<Body | null>({ kind: "cachedBody", ...ref });
-    if (!cached && current() && !operation.current) await invoke({ kind: "read", ...ref });
+    const cached = await readMailBody<Body>(invoke, ref, "cachedBody");
+    if (!cached && current() && !operation.current) await readMailBody(invoke, ref, "read");
   });
   const authorizationLabel = (send: boolean, label: string, modify = grant.modify === true) =>
     authorizationFailure?.send === send && authorizationFailure.modify === modify && retryableAuthorization.has(authorizationFailure.code)
       ? t("Retry Gmail sign-in") : label;
   const attachmentsNeedRefresh = message !== null && staleAttachments.has(message.id);
   const recoverPage = readFromServer && pageRecovery?.cursor === page?.nextCursor ? pageRecovery?.next : undefined;
-  const authorization = !isolated && <fieldset disabled={Boolean(busy)} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
+  const authorization = !isolated && <fieldset disabled={Boolean(busy) || cacheWait.opening} tabIndex={-1} data-mail-authorization><legend>{t("Mail connection")}</legend>
       {!embedded && <p translate="no">{address}</p>}
       <p>{t(connectionStatus)}</p>
       {savedGrantUnavailable
@@ -699,7 +738,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
     {busy === "refresh" && <div role="status">
       <button className="ui-button" type="button" ref={cancelOperation} onClick={() => void cancel()}>{t("Cancel Gmail refresh")}</button>
     </div>}
-    <fieldset className="mail-inbox-frame" disabled={Boolean(busy)}>
+    <fieldset className="mail-inbox-frame" disabled={readerBusy || (refreshing && !page)}>
       {cacheWait.notice}
       <MailInboxLayout
         onLeaveReader={() => { autoRead.cancel(); autoDownload.cancel(); }}
@@ -709,10 +748,14 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
           refreshRef={refreshButton} cached={!grant.read} refreshing={busy === "refresh" || busy === "background-sync" || busy === "list"}
           refresh={origin => void load(navigator.onLine && grant.read === true, null, label, false, origin)} />}
         directory={<MailboxDirectory key={id} collapsedBranches={collapsedBranches} onCollapsedChange={onCollapsedChange} provider="gmail" label={t("Gmail label")} directories={labels} current={label} onSelect={id => {
+          if (cacheWait.opening) {
+            cacheWait.abandon();
+            setMessage(null);
+          }
           onOpenFolder?.();
           void load(false, null, id).then(ok => { if (ok && id === label) refreshFolderNow(); });
-        }} keepCurrent={Boolean(page) || cachedLabelsFailed} disabled={Boolean(busy) && busy !== "background-sync"} unreadCount={loadedUnreadCount(page?.items)}>
-          <MailFolderEditor gmail rows={labels} sample={isolated} save={refreshLabels} />
+        }} keepCurrent={Boolean(page || localRead) || cachedLabelsFailed} disabled={Boolean(busy) && busy !== "background-sync"} unreadCount={loadedUnreadCount(page?.items)}>
+          <MailFolderEditor gmail rows={labels} sample={isolated} refreshAvailable={Boolean(isolated || grant.read)} save={refreshLabels} />
           <button className="ui-button" type="button" disabled={!grant.read && !isolated} data-keep-function-area-open onClick={() => void refreshLabels()}>{t("Refresh Gmail labels")}</button>
           {cachedLabelsFailed && <>
             <p role="status">{t("Could not read saved Gmail labels.")}</p>
@@ -722,23 +765,26 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
         messages={openReader => <>
           {page?<>
             {list.controls(managementSelection.selectAll)}
-            <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} />
+            <MailMessageActions batch ids={managementSelection.ids} onAction={manage} {...manageOptions} disabled={refreshing || manageOptions.disabled} />
             <ul className="mail-inbox-list">{list.visible.map(m=><li className="mail-message-row" key={m.id}>
               <MailMessageCheckbox subject={m.subject} {...managementSelection.checkbox(m.id)} />
               <button className="ui-button" type="button" aria-pressed={message?.id===m.id} onClick={event => { openReader(event.currentTarget); select(m); }}>
                 <MailMessageListHeading details={gmailHeader(m)} unread={m.unread} snippet={showMessageSnippet ? m.snippet : undefined}
                   hasAttachments={list.hasFiles(m)} />
               </button>
-              <MailStar message={{ accountId: id, id: m.id }} starred={m.starred} subject={m.subject} />
+              <MailStar disabled={refreshing} message={{ accountId: id, id: m.id }} starred={m.starred} subject={m.subject} />
             </li>)}</ul>
-            {page.nextCursor && <button className="ui-button" type="button" onClick={event => {
+            {page.nextCursor && <button disabled={refreshing} className="ui-button" type="button" onClick={event => {
               if (recoverPage === "refresh") load(true, null, label, false, event.currentTarget);
               else load(readFromServer && recoverPage !== "cache", page.nextCursor, label, true, event.currentTarget);
             }}>{t(recoverPage === "refresh" ? "Refresh this Gmail label" :
               recoverPage === "cache" ? "Load older saved messages" : "Load older messages")}</button>}
-          </>:<p>{t("No inbox has been saved on this device yet.")}</p>}
+          </>:<MailFolderPlaceholder state={localRead}
+            retry={reason => void run("labels", isCurrent => readFolderPage(label, isCurrent, reason), () => {})} />}
         </>}
-        reader={message && <article aria-label={t("Selected message")}><MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />
+        reader={message && <MailInboxReader refreshing={refreshing} failure={bodyError}
+          retry={!body && localBodyError ? () => select(message,"cache") : undefined}
+          header={<MailMessageHeader unread={page?.items.find(item => item.id === message.id)?.unread} details={gmailHeader(message, body)} />}>
              <MailStar message={{ accountId: id, id: message.id }} starred={page?.items.find(item => item.id === message.id)?.starred} subject={message.subject} />
              <MailMessageActions ids={[message.id]} unread={message.unread} onAction={manage} {...manageOptions} />
             {body?<>
@@ -754,11 +800,8 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                 <p role="status">{t("The message changed. Refresh it before downloading attachments.")}</p>
                 <button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message for attachments")}</button>
               </>}
-            </>:localBodyFailed ? <>
-              <p role="alert">{t("Could not access local mail data.")}</p>
-              <button className="ui-button" type="button" onClick={()=>select(message,"cache")}>{t("Try again")}</button>
-            </>:!busy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
-            {!body&&!replyRefresh&&!localBodyFailed&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
+            </>:!bodyError&&!readerBusy&&<p>{t("This message is not available offline. Download it explicitly to read it.")}</p>}
+            {!body&&!replyRefresh&&!localBodyError&&<button className="ui-button" type="button" disabled={!grant.read} onClick={()=>select(message,"download")}>{t("Download message body")}</button>}
              {onReply && <MailDraftActions key={JSON.stringify([id, message.id, body?.attachments, attachmentsNeedRefresh])}
                files={attachmentsNeedRefresh ? undefined : body?.attachments} disabled={draftBusy} forward={files => {
                void run("forward", active => onReply(id, () => forwardMessage(invoke, { accountId: id, id: message.id }, files), active), () => {});
@@ -768,9 +811,9 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
                  void run("reply",active=>onReply(id,()=>invoke<Draft>({kind:"replyDraft",accountId:id,id:message.id}),active),()=>{});
                }} />
              </MailDraftActions>}
-             {typeof feedback !== "string" && <MailDraftWarning message={feedback.draft} />}
+             {typeof feedback !== "string" && "draft" in feedback && <MailDraftWarning message={feedback.draft} />}
             {replyRefresh&&<button className="ui-button" type="button" disabled={!grant.read} onClick={() => refreshMessage(message)}>{t("Refresh message to reply")}</button>}
-        </article>}
+        </MailInboxReader>}
       />
       {!authorizationFailure && notice && <p role="status">{notice}</p>}
     </fieldset>

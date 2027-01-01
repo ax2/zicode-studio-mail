@@ -5,6 +5,7 @@ import { MailPreviewActive } from "./MailAttachments";
 import { MailActionIcon } from "./MailActionIcon";
 import { MailPaneDivider, useMailPaneStyle } from "./MailPaneSizing";
 import { MailSearchSurface } from "./MailListActions";
+import type { MailPane } from "./index";
 
 export type DirectoryEntry = { id: string; name: string; delimiter?: string | null; type?: string; specialUse?: string;
   folderVersion?: 1; revision?: string; editable?: boolean; empty?: boolean;
@@ -12,7 +13,7 @@ export type DirectoryEntry = { id: string; name: string; delimiter?: string | nu
 export type MailReadingLayout = "columns" | "rows";
 type DirectoryProvider = "gmail" | "imap";
 type DirectoryNode = { row: DirectoryEntry; index: number; caption: string; children: DirectoryNode[] };
-export const MailDirectoryContext = createContext<{ target: HTMLElement | null; showingFolder: boolean } | undefined>(undefined);
+export const MailDirectoryContext = createContext<{ target: HTMLElement | null; activePane: MailPane } | undefined>(undefined);
 
 function folderIcon(row: DirectoryEntry, provider: DirectoryProvider) {
   if (row.id === "INBOX") return "inbox";
@@ -90,6 +91,25 @@ function buildDirectoryTree(options: DirectoryEntry[], provider: DirectoryProvid
   return { roots, parents };
 }
 
+function revealFolder(id: string, parents: Map<string, string>, collapsed: Set<string>) {
+  let parent = parents.get(id);
+  while (parent) {
+    collapsed.delete(parent);
+    parent = parents.get(parent);
+  }
+}
+
+export function directoryAfterChange(rows: DirectoryEntry[], provider: DirectoryProvider, current: string,
+  collapsed: readonly string[] = [], moved?: ReadonlyMap<string, string>) {
+  const destination = moved?.get(current);
+  const selected = destination ?? (rows.some(row => row.id === current) ? current : "INBOX");
+  if (!moved?.size || !collapsed.length) return { current: selected };
+  const next = new Set(collapsed.map(id => moved.get(id) ?? id));
+  if (destination) revealFolder(destination, buildDirectoryTree(rows, provider).parents, next);
+  const changed = next.size !== collapsed.length || collapsed.some(id => !next.has(id));
+  return { current: selected, collapsed: changed ? [...next] : undefined };
+}
+
 export function MailboxDirectory({ directories, provider, current, label, onSelect, keepCurrent,
   collapsedBranches, onCollapsedChange, children, disabled, inactive, unreadCount }: {
   directories: DirectoryEntry[];
@@ -106,12 +126,29 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   unreadCount?: number;
 }) {
   const baseId = useId();
-  const showingFolder = useContext(MailDirectoryContext)?.showingFolder ?? true;
+  const showingFolder = (useContext(MailDirectoryContext)?.activePane ?? "inbox") === "inbox";
   const unreadDescription = !inactive && unreadCount !== undefined
     ? t("{count} confirmed unread in loaded messages").replace("{count}", String(unreadCount)) : undefined;
   const collapsed = new Set(collapsedBranches);
   const byId = new Map(directories.map(row => [row.id, row]));
   const inbox = byId.get("INBOX");
+  const revision = inbox?.revision;
+  const name = byId.get(current)?.name;
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const previous = useRef({ revision, current, name });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { revision, current, name };
+    if (!revision || !before.revision || before.revision === revision ||
+        (before.current === current && before.name === name)) return;
+    // The editor can fill the entire directory pane. Leave keyboard focus where the user put it.
+    const target = selectedButton.current;
+    if (!target || target.closest("[hidden], .plugin-surface-hidden")) return;
+    const doc = target.ownerDocument;
+    if (doc.activeElement === doc.body || doc.activeElement === target) {
+      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [revision, current, name]);
   // Both providers have a protocol-defined Inbox, including before directory sync.
   if (inbox || !inactive) {
     byId.set("INBOX", { ...inbox, id: "INBOX", name: t("Inbox") });
@@ -131,11 +168,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
   }
   function chooseFolder(id: string) {
     const next = new Set(collapsed);
-    let parent = parents.get(id);
-    while (parent) {
-      next.delete(parent);
-      parent = parents.get(parent);
-    }
+    revealFolder(id, parents, next);
     const expandedBranches = next.size !== collapsed.size ? [...next] : undefined;
     if (expandedBranches && !inactive) onCollapsedChange?.(expandedBranches);
     onSelect(id, expandedBranches);
@@ -166,6 +199,7 @@ export function MailboxDirectory({ directories, provider, current, label, onSele
             data-keep-function-area-open={inactive || undefined}
             aria-label={caption === row.name ? undefined : folderLabel(row)}
             aria-description={current === row.id ? unreadDescription : undefined}
+            ref={showingFolder && !inactive && current === row.id ? selectedButton : undefined}
             aria-current={showingFolder && !inactive && current === row.id ? "page" : undefined}
             onClick={() => chooseFolder(row.id)}
           >
@@ -297,6 +331,7 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
       if (compactBack.current?.getClientRects().length) readerPane.current?.focus();
     } else if (focusTarget.current === "messages" && !reading) {
       focusTarget.current = null;
+      if (listPane.current?.closest("[hidden], [inert]")) return;
       const trigger = origin.current;
       if (trigger?.isConnected && !trigger.matches(":disabled")) trigger.focus();
       else listPane.current?.focus();
@@ -382,4 +417,20 @@ export function MailInboxLayout({ directory, messages, reader, header, directory
       </section>
     </div>
   );
+}
+
+// Keep local retry and navigation usable while the list refresh owns provider actions.
+export function MailInboxReader({ header, refreshing, failure, retry, children }: {
+  header: ReactNode;
+  refreshing: boolean;
+  failure?: string;
+  retry?: () => void;
+  children: ReactNode;
+}) {
+  return <article aria-label={t("Selected message")}>
+    {header}
+    {failure && <p role="alert">{t(failure)}</p>}
+    {retry && <button className="ui-button" type="button" onClick={retry}>{t("Try again")}</button>}
+    <fieldset className="mail-reader-content" disabled={refreshing}>{children}</fieldset>
+  </article>;
 }

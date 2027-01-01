@@ -2,7 +2,7 @@ import { MailManagementFailure, requireMailConfirmation, type MailId, type MailM
 import { MailActionIcon, MailDraftActionButton } from "./MailActionIcon";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { t } from "@zicode/studio-sdk";
-import type { Draft, Invoke } from "./index";
+import { canCopyAttachments } from "./mail-forward";
 import type { Attachment, MessageRef } from "./MailAttachments";
 import { useSampleRead } from "./SearchReadAction";
 
@@ -184,22 +184,13 @@ export function MailDraftWarning({ message }: { message: string }) {
   return <p className="mail-draft-warning" role="alert" ref={warning}>{message}</p>;
 }
 
-export async function forwardMessage(invoke: Invoke, message: MessageRef, files?: Attachment[]) {
-  if (!files?.length) return invoke<Draft>({ kind: "forwardDraft", ...message });
-  const parts = files.map(({ id, selection }) => ({ id, selection }));
-  const draft = await invoke<Draft>({ kind: "forwardWithAttachmentsV1", ...message, parts });
-  if (draft?.attachments?.length !== files.length || files.some((file, index) =>
-    draft.attachments?.[index]?.name !== file.name || draft.attachments[index].size !== file.size)) {
-    throw Error("mail_draft_unconfirmed");
-  }
-  return draft;
-}
+export { forwardMessage } from "./mail-forward";
 
 export function MailDraftActions({ children, disabled, files, forward }: {
   children?: ReactNode; disabled?: boolean; files?: Attachment[]; forward: (files?: Attachment[]) => void;
 }) {
   const [include, setInclude] = useState(false);
-  const supported = files?.every(file => file.forwardVersion === 1 && file.selection);
+  const supported = files && canCopyAttachments(files);
   const reason = supported ? undefined : t("This host cannot copy attachments. Save them and add them to the draft manually.");
   return <section className="ui-toolbar mail-message-actions" aria-label={t("Draft actions")}>
     {children}
@@ -222,6 +213,7 @@ export async function reconcileMailMutation<T, Id extends MailId>(
   isCurrent: () => boolean,
   apply: (data: T, server: boolean) => void,
   applyConfirmed?: () => boolean,
+  onConfirmedReadFailure?: () => void,
 ) {
   const requested = ids.slice();
   try {
@@ -257,6 +249,13 @@ export async function reconcileMailMutation<T, Id extends MailId>(
   }
   if (!isCurrent()) return;
   if (applyConfirmed?.()) return;
-  const cached = await readCache();
+  let cached: T;
+  try {
+    cached = await readCache();
+  } catch (error) {
+    if (!onConfirmedReadFailure) throw error;
+    if (isCurrent()) onConfirmedReadFailure();
+    return;
+  }
   if (isCurrent()) apply(cached, false);
 }

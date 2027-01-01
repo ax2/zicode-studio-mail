@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Invoke } from "./index";
+import { MailDirectoryContext } from "./MailInboxLayout";
 
 export const cancelledBodyLookup = Symbol("cancelledBodyLookup");
 const noticeDelay = 350;
@@ -8,6 +9,12 @@ const noticeDelay = 350;
 export function useMailBodyWait(invoke: Invoke, account: string) {
   const [waiting, setWaiting] = useState<{ cancel: () => void } | null>(null);
   const active = useRef<{ invoke: Invoke; account: string; cancel: () => void } | null>(null);
+  const draftsOpen = useContext(MailDirectoryContext)?.activePane === "drafts";
+  useLayoutEffect(() => {
+    // The cancel button is hidden in Drafts. Release only the local lookup,
+    // leaving submitted downloads and unrelated actions alone.
+    if (draftsOpen) active.current?.cancel();
+  }, [draftsOpen]);
   useLayoutEffect(() => () => {
     const request = active.current;
     if (request?.invoke === invoke && request.account === account) request.cancel();
@@ -42,5 +49,5 @@ export function useMailBodyWait(invoke: Invoke, account: string) {
     </button>
   </legend>;
 
-  return { read, notice };
+  return { read, notice, cancel: () => active.current?.cancel() };
 }

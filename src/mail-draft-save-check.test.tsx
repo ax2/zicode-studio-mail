@@ -177,10 +177,28 @@ it.each([[], [{ ...match, id: "replacement" }], [{ ...match, revision: 2 }]])(
     expect(write).toHaveBeenCalledOnce();
   });
 
-it("allows a separate new draft only when expressly chosen", async () => {
+it.each(["new", "copy", "separate"])("checks a %s receipt for another account without replaying the write", async kind => {
+  const copying = kind === "copy";
+  const { read, write, local } = await setup(copying ? [original] : []);
+  read.mockResolvedValue(copying ? [match, original] : [match]);
+  if (kind === "separate") {
+    await click(save);
+    expect(button(open)).toBeTruthy();
+  }
+  write.mockReturnValueOnce({ id: "wrong-owner", revision: 1, account: "a", accountId: "b" });
+  await click(copying ? copy : kind === "separate" ? separate : save);
+  kept();
+  expect(local).toHaveBeenLastCalledWith({ kind: "drafts", account: "a" });
+  await click(open);
+  expect(button(fields.subject).getAttribute("aria-pressed")).toBe("true");
+  expect(unload()).toBe(true);
+  expect(write).toHaveBeenCalledTimes(kind === "separate" ? 2 : 1);
+});
+
+it.each([{}, { account: "a", accountId: "a" }])("allows a separate new draft only when expressly chosen (%#)", async owner => {
   const { read, write, local } = await setup();
   read.mockResolvedValue([match]);
-  write.mockReturnValueOnce(null).mockReturnValueOnce({ id: "separate", revision: 1 });
+  write.mockReturnValueOnce(null).mockReturnValueOnce({ id: "separate", revision: 1, ...owner });
   await click(save);
   await click(separate);
   expect(write).toHaveBeenCalledTimes(2);

@@ -1,13 +1,14 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MailPreviewActive } from "./MailAttachments";
 import type { Invoke } from "./index";
+import type { ImageBlock } from "./mail-image-preference";
 
 export type InlineMailImage = { cid: string; src: string };
 
 export function needsInlineImages(body: { html?: string | null; inlineImages?: InlineMailImage[] }): boolean {
   return body.inlineImages === undefined && Boolean(body.html && /cid:/i.test(body.html));
 }
-export type MailImagePolicy = { accounts: readonly { id: string; remoteImages?: boolean }[]; invoke: Invoke; choose?: (id: string, enabled: boolean) => Promise<boolean> };
+export type MailImagePolicy = { accounts: readonly { id: string; remoteImages?: boolean; imageBlock?: ImageBlock }[]; invoke: Invoke; choose?: (id: string, enabled: boolean) => Promise<boolean> };
 
 export const MailImageContext = createContext<MailImagePolicy | null>(null);
 export const maxRemoteImages = 4;
@@ -49,7 +50,6 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   const policy = useContext(MailImageContext);
   const active = useContext(MailPreviewActive);
   const paneActive = useRef(active);
-  useLayoutEffect(() => { paneActive.current = active; }, [active]);
   // Keep the per-message results and in-flight request across pane changes.
   const resume = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
@@ -57,7 +57,7 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   }, [active]);
   const invoke = policy?.invoke;
   const row = account ? policy?.accounts.find(item => item.id === account) : undefined;
-  const undecided = Boolean(row && row.remoteImages === undefined && policy?.choose && urls.length);
+  const undecided = Boolean(row && !row.imageBlock && row.remoteImages === undefined && policy?.choose && urls.length);
   // A render may rebuild the same list. A new profile or message always needs its own decision.
   const urlKey = JSON.stringify(urls);
   const scope = useMemo(() => ({
@@ -68,7 +68,8 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   useEffect(() => {
     if (!once && single) setSingle(undefined);
   }, [once, single]);
-  const allowed = row?.remoteImages === true || once;
+  const allowed = (!row?.imageBlock && row?.remoteImages === true) || once;
+  useLayoutEffect(() => { paneActive.current = active && allowed; }, [active, allowed]);
   const [images, setImages] = useState<{ scope: typeof scope; sources: Map<string, string> } | null>(null);
   useEffect(() => {
     // Displayed bytes belong to this request scope. Hiding a pane with an
@@ -127,6 +128,8 @@ export function useRemoteMailImages(account: string | undefined, html: string | 
   return {
     scope,
     sources: allowed && images?.scope === scope ? images.sources : undefined,
+    block: active && urls.length && account && row?.imageBlock && policy?.choose
+      ? { status: row.imageBlock, retry: () => { void policy.choose?.(account, false); } } : undefined,
     choose: active && undecided && !once && account && policy?.choose ? policy.choose : undefined,
     showOnce: () => { if (account && active && undecided) setSingle(scope); },
   };

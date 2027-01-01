@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@zicode/studio-sdk";
 import { Mail, type Invoke } from "../src";
-import { MailFolderEditor, changeFolder, directoryRevision, type FolderChange } from "../src/MailFolderEditor";
+import { MailFolderEditor } from "../src/MailFolderEditor";
+import { changeFolder, directoryRevision, type FolderChange } from "../src/mail-folder-change";
 import type { DirectoryEntry } from "../src/MailInboxLayout";
 import { provider, withSamples } from "./fixtures";
 import { memoryMail } from "./memory";
@@ -16,7 +17,7 @@ it.each([false, true])("validates the entire folder tree for a sample provider (
   let rows = await read();
   const initial = directoryRevision(rows);
   async function change(action: FolderChange) {
-    rows = await changeFolder(transport, account, directoryRevision(rows), action);
+    rows = (await changeFolder(transport, account, directoryRevision(rows), action, rows, gmail)).rows;
     expect(await read()).toEqual(rows);
   }
   const id = (name: string) => rows.find(row => row.name === name)!.id;
@@ -29,7 +30,7 @@ it.each([false, true])("validates the entire folder tree for a sample provider (
   await expect(change({ kind: "delete", id: "INBOX" })).rejects.toThrow();
   await expect(change({ kind: "delete", id: id("Work") })).rejects.toThrow();
   await expect(change({ kind: "move", id: id("Work"), parent: id("Work/Team") })).rejects.toThrow();
-  await expect(changeFolder(transport, account, initial, { kind: "delete", id: id("Mail") })).rejects.toThrow();
+  await expect(changeFolder(transport, account, initial, { kind: "delete", id: id("Mail") }, rows, gmail)).rejects.toThrow();
   const team = id("Work/Team");
   await change({ kind: "move", id: id("Work"), parent: id("Mail") });
   await change({ kind: "rename", id: id("Mail/Work"), name: "Other" });
@@ -105,7 +106,9 @@ it("rejects receipts for another account and stale revisions", async () => {
   const invoke = vi.fn().mockResolvedValueOnce({ accountId: "other", previous: "1", directories })
     .mockResolvedValueOnce({ accountId: "one", previous: "2", directories });
   for (const revision of ["1", "2"]) {
-    await expect(changeFolder(invoke, "one", revision, { kind: "delete", id: "Old" })).rejects.toThrow("mail_directory_changed");
+    const before: DirectoryEntry[] = [{ id: "INBOX", name: "Inbox", folderVersion: 1, revision },
+      { id: "Old", name: "Old", editable: true, empty: true }];
+    await expect(changeFolder(invoke, "one", revision, { kind: "delete", id: "Old" }, before)).rejects.toThrow("mail_directory_changed");
   }
   expect(invoke).toHaveBeenCalledTimes(2);
 });

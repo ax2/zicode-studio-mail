@@ -28,8 +28,10 @@ it("keeps older hosts on the text path and rejects a forward receipt missing a d
   expect(option.getAttribute("aria-description")).toContain("Save them");
   fireEvent.click(screen.getByRole("button", { name: "Forward email" }));
   expect(forward).toHaveBeenCalledExactlyOnceWith(undefined);
-  const invoke = vi.fn().mockResolvedValue({ attachments: [files[0]] });
-  await expect(forwardMessage(invoke, { accountId: "one", id: "original" }, files)).rejects.toThrow("mail_draft_unconfirmed");
+  const invoke = vi.fn().mockResolvedValue({ id: "draft", revision: 1, recipient: "", subject: "Fwd: Sample", body: "> Text",
+    attachments: [{ id: "only-copy", name: files[0].name, size: files[0].size }] });
+  const supported = files.map(file => ({ ...file, forwardVersion: 1 as const }));
+  await expect(forwardMessage(invoke, { accountId: "one", id: "original" }, supported)).rejects.toThrow("mail_draft_unconfirmed");
   expect(invoke).toHaveBeenCalledOnce();
 });
 

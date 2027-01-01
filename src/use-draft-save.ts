@@ -1,10 +1,10 @@
 import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
-import { readDrafts } from "./mail-draft-list";
+import { matchesDraftAccount, readDrafts } from "./mail-draft-list";
 import { checkDraftDeletion, checkDraftUpdate } from "./mail-draft-version";
 import { type DraftState, hasDraftChanges, isDraftConflict, needsDraftCopy } from "./MailDraftRecovery";
-import { sameDraftText, useDraftChange } from "./use-draft-change";
+import { draftTextCopy, sameDraftText, useDraftChange } from "./use-draft-change";
 
 type Scope = {
   invoke: Invoke;
@@ -25,7 +25,7 @@ type Check =
   | { kind: "found"; id: string }
   | { kind: "ambiguous" | "unavailable" | "changed" };
 type Pending = { attempted: Draft; result: Check };
-type Receipt = { id: string; revision: number; account?: string };
+type Receipt = { id: string; revision: number; account?: string; accountId?: string };
 
 function rejectedBeforeSave(reason: unknown) {
   return /\bmail_(invalid|account_not_found|conflict)\b/.test(String(reason));
@@ -88,7 +88,7 @@ export function useDraftSave(scope: Scope) {
     if (blocked || !unsaved || asCopy !== conflict || separate !== Boolean(check)) return;
     void run(async current => {
       const { recipient, subject, body } = edit;
-      const candidate: Draft = asCopy ? { revision: 0, recipient, subject, body } : edit;
+      const candidate = asCopy ? draftTextCopy(edit) : edit;
       const { id, revision } = candidate;
       // Once a write starts, undo alone cannot establish what is on disk.
       if (!separate) setPending(undefined);
@@ -102,7 +102,7 @@ export function useDraftSave(scope: Scope) {
       }
       if (!current()) return;
       if (typeof saved?.id !== "string" || !saved.id.trim() ||
-        (saved.account !== undefined && saved.account !== account) ||
+        !matchesDraftAccount(saved, account) ||
         !Number.isSafeInteger(saved.revision) || saved.revision !== revision + 1 ||
         (id !== undefined ? saved.id !== id : drafts.some(item => item.id === saved.id)) ||
         (check?.kind === "found" && check.id === saved.id)) {
@@ -144,11 +144,7 @@ export function useDraftSave(scope: Scope) {
       if (draftState === "delete-unknown") {
         const outcome = checkDraftDeletion(drafts, edit, rows);
         if (outcome !== "conflict") setDrafts(rows);
-        if (outcome === "delete-missing") {
-          // Keep editable text, never carry a missing draft's identity, reply or files into a copy.
-          const { recipient, subject, body } = edit;
-          setEdit({ revision: 0, recipient, subject, body });
-        }
+        if (outcome === "delete-missing") setEdit(draftTextCopy(edit));
         setAttemptedUpdate(undefined);
         setDraftState(outcome);
         return;
