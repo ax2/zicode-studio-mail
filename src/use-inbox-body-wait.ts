@@ -6,15 +6,19 @@ import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 // owns only the reader, and neither request can release the other's controls.
 export function useInboxBodyWait<T>(invoke: Invoke, account: string, folder: string) {
   const wait = useMailBodyWait(invoke, account);
-  const current = useRef<(() => void) | null>(null);
+  const current = useRef<{ invoke: Invoke; account: string; folder: string; cancel: () => void } | null>(null);
   const [mode, setMode] = useState<"opening" | "preview">();
 
   const abandon = useCallback(() => {
-    current.current?.();
+    current.current?.cancel();
     current.current = null;
     setMode(undefined);
   }, []);
-  useLayoutEffect(() => abandon, [invoke, account, folder, abandon]);
+  useLayoutEffect(() => () => {
+    const request = current.current;
+    // Retire a completed preview too, but never cancel a newer reader's lookup.
+    if (!request || (request.invoke === invoke && request.account === account && request.folder === folder)) abandon();
+  }, [invoke, account, folder, abandon]);
 
   function read(lookup: Promise<T | null>) {
     setMode(undefined);
@@ -24,7 +28,7 @@ export function useInboxBodyWait<T>(invoke: Invoke, account: string, folder: str
   async function preview(lookup: () => Promise<T | null>, show: (body: T | null) => void,
     cancel: () => void, fail: (error: unknown) => void) {
     if (current.current) return;
-    const request = () => wait.cancel();
+    const request = { invoke, account, folder, cancel: wait.cancel };
     current.current = request;
     setMode("opening");
     try {

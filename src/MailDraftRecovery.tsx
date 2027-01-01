@@ -54,7 +54,8 @@ export function MailDraftRecovery({ state, busy, hasError, onCopy, onCheckVersio
     const pending = checking.current;
     checking.current = null;
     if (pending === "interrupted") return;
-    const target = pending ? result.current ?? retry.current ?? copy.current : copy.current;
+    const fallback = needsDraftCopy(state) ? copy.current : null;
+    const target = pending ? result.current ?? retry.current ?? fallback : fallback;
     if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
   }, [state, busy]);
 
@@ -95,9 +96,16 @@ export function DraftSaveCheck({ status, busy, onCheck, onSeparate }: {
   const warningId = useId();
   const autoFocus = useContext(DraftRecoveryAutoFocus);
   const primary = useRef<HTMLButtonElement>(null);
+  const lastPrompt = useRef<typeof status | null>(null);
   useLayoutEffect(() => {
+    if (busy) {
+      lastPrompt.current = null;
+      return;
+    }
+    if (lastPrompt.current === status) return;
+    lastPrompt.current = status;
     const button = primary.current;
-    if (!busy && button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+    if (button && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
   }, [status, busy]);
   return <>
     <p role="alert" id={warningId}>{t(saveWarnings[status])}{" "}

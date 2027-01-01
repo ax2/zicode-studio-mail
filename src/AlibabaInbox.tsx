@@ -480,7 +480,7 @@ export function AlibabaInbox({autoMarkRead = false, address, id,folder,setFolder
       ...current,
       messages: current.messages.map(item => item.uid === selected.uid ? { ...item, hasAttachments: true } : item),
     } : current);
-  }, [body, folder, selected]);
+  }, [body, folder, selected, setPage]);
   function applyReadState(uidValidity: number, uids: number[], unread: boolean) {
     setPage(current => current && current.uidValidity === uidValidity ? {
       ...current, messages: current.messages.map(item => uids.includes(item.uid) ? { ...item, unread } : item),

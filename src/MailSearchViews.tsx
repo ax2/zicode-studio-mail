@@ -95,7 +95,7 @@ export function MailSearchViews({ account, gmail, invoke, filters, folders, onEd
       error === "changed" || error === "missing" ? selector.current ?? toggle.current :
       reveal && !mode ? toggle.current : null;
     if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
-    if (reveal) feedback.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (reveal && (error || recovered)) feedback.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [mode, busy, error, recovered]);
   const view = views.find(item => item.id === selected);
   const { sender, start, end, folder } = filters;
