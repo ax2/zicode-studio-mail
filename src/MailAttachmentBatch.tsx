@@ -7,6 +7,7 @@ import type { MessageRef } from "./MailAttachments";
 import { type AttachmentSource, MailAttachmentOrigin } from "./MailAttachmentOrigin";
 import { MailAttachmentQueueRecovery } from "./MailAttachmentQueueRecovery";
 import { positionSuffix } from "./mail-attachment-names";
+import { matchesApproval, matchesAttachment, savedAttachment } from "./mail-attachment-receipt";
 
 const LIMIT = 20;
 type Item = AttachmentSource & {
@@ -110,8 +111,12 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
       if (typeof plan?.batchId !== "string" || !plan.batchId.trim()) throw Error("mail_attachment_invalid_plan");
       const obsolete = !task.current() || source.batchId !== replace?.plan.batchId;
       if (obsolete || !Array.isArray(plan.rows) || plan.rows.length !== snapshot.length ||
-          plan.rows.some(row => typeof row?.fileName !== "string" || !row.fileName.trim() ||
-            /[\\/]/.test(row.fileName) || typeof row.conflict !== "boolean")) {
+          snapshot.some((item, index) => {
+            const row = plan.rows[index];
+            return !matchesAttachment(row, item, { batch: { batchId: plan.batchId, index } }) ||
+              typeof row.fileName !== "string" || !row.fileName.trim() || /[\\/]/.test(row.fileName) ||
+              typeof row.conflict !== "boolean";
+          })) {
         // A stalled release must not keep the user locked out of the local queue.
         void source.invoke({ kind: "cancel", batchId: plan.batchId }).catch(() => {});
         if (!obsolete) throw Error("mail_attachment_invalid_plan");
@@ -160,8 +165,9 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
     const task = begin();
     try {
       if (!committed) {
-        await source.invoke({ kind: "commit", batchId: plan.batchId, indices });
+        const approval = await source.invoke({ kind: "commit", batchId: plan.batchId, indices });
         if (!task.current() || source.batchId !== plan.batchId) return;
+        if (!matchesApproval(approval, plan.batchId, indices)) throw Error("mail_attachment_invalid_plan");
         const skipped = new Set(sources.filter((_, index) => review.rows[index].status === "skipped"));
         if (skipped.size) setItems(previous => previous.filter(item => !skipped.has(item)));
         setReview({ ...review, committed: true, error: undefined });
@@ -172,12 +178,13 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
         task.operation.downloading = item.message.accountId;
         let result: Review["rows"][number] = { status: "saved" };
         try {
-          const receipt = await item.invoke<{ saved: boolean }>({
-            kind: "downloadAttachment", ...item.message, part: item.part, selection: item.selection,
-            batch: { batchId: plan.batchId, index },
+          const batch = { batchId: plan.batchId, index };
+          const receipt = await item.invoke({
+            kind: "downloadAttachment", ...item.message, part: item.part, selection: item.selection, batch,
           });
-          if (receipt?.saved !== true) {
-            result = { status: "failed", error: t(receipt?.saved === false ? "Could not download the attachment."
+          const saved = savedAttachment(receipt, item, batch, plan.rows[index].fileName);
+          if (saved !== true) {
+            result = { status: "failed", error: t(saved === false ? "Could not download the attachment."
               : "Could not confirm the attachment was saved. Check the destination before retrying.") };
           }
         } catch (reason) {

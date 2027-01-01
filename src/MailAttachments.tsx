@@ -4,6 +4,7 @@ import type { Invoke } from "./index";
 import { useMailAttachmentBatch } from "./MailAttachmentBatch";
 import type { AttachmentOrigin } from "./MailAttachmentOrigin";
 import { attachmentPositions, positionSuffix } from "./mail-attachment-names";
+import { matchesAttachment, savedAttachment } from "./mail-attachment-receipt";
 
 export const MailPreviewActive = createContext(true);
 
@@ -155,6 +156,10 @@ export function MailAttachments({ items, invoke, message, messageTitle, origin, 
             Number.isSafeInteger(content.pageCount) && content.pageCount >= content.pages.length)) {
         throw new Error("mail_preview_invalid");
       }
+      if (!matchesAttachment(content, { message, part: item.id, selection: item.selection }, { requestId })) {
+        setPreview({ ...active, error: t("Could not verify this attachment. Close the preview and try again.") });
+        return;
+      }
       setPreview({ ...active, content });
     } catch (error) {
       if (!current()) return;
@@ -174,9 +179,9 @@ export function MailAttachments({ items, invoke, message, messageTitle, origin, 
     setBusy(true);
     setStatus({ context: requestContext, text: t("Saving attachment…") });
     try {
-      const result = await invoke<{ saved: boolean }>({kind:"downloadAttachment", ...message, part: item.id, selection: item.selection});
+      const result = await invoke({ kind: "downloadAttachment", ...message, part: item.id, selection: item.selection });
       if (context.current !== requestContext) return;
-      const outcome = result?.saved;
+      const outcome = savedAttachment(result, { message, part: item.id, selection: item.selection });
       setStatus({ context: requestContext, text: t(outcome === true ? "Attachment saved." : outcome === false
         ? "Download canceled." : "Could not confirm the attachment was saved. Check the destination before retrying.") });
     } catch (error) {
