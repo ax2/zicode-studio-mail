@@ -375,7 +375,7 @@ function SearchPane({writes: { pendingWrites, setPendingWrites, confirm }, autoM
         setBusy(false);
       }
     }
-  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, focusOnRemoval, refreshStars, captureReads]);
+  }, [invoke, scope, query, folder, filtered, filters, stars, closeReading, focusOnRemoval, refreshStars, captureReads, queryInput]);
   useEffect(() => {
     const resumed = active && !wasActive.current;
     wasActive.current = active;

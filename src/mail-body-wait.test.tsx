@@ -4,6 +4,7 @@ import { setLocale } from "@zicode/studio-sdk";
 import { AlibabaInbox } from "./AlibabaInbox";
 import { GmailInbox } from "./GmailInbox";
 import type { Invoke } from "./index";
+import { useInboxBodyWait } from "./use-inbox-body-wait";
 import { cancelledBodyLookup, useMailBodyWait } from "./mail-body-wait";
 
 beforeEach(() => {
@@ -54,6 +55,29 @@ it.each(["account", "profile", "unmount"])("retires the previous lookup on %s ch
   await act(async () => next.resolve("current"));
   await expect(current).resolves.toBe("current");
   expect(hook.result.current.notice).toBeNull();
+});
+
+it.each(["folder", "account", "profile"])("drops a stale inbox preview on %s change", async change => {
+  const initialProps = { invoke: vi.fn() as Invoke, account: "one", folder: "INBOX" };
+  const hook = renderHook(({ invoke, account, folder }) => useInboxBodyWait(invoke, account, folder), { initialProps });
+  const old = deferred(), current = deferred();
+  const show = vi.fn(), cancel = vi.fn(), fail = vi.fn();
+  act(() => { void hook.result.current.preview(() => old.promise, show, cancel, fail); });
+  hook.rerender(initialProps);
+  expect(hook.result.current.opening).toBe(true);
+  hook.rerender({
+    invoke: change === "profile" ? vi.fn() : initialProps.invoke,
+    account: change === "account" ? "two" : initialProps.account,
+    folder: change === "folder" ? "Archive" : initialProps.folder,
+  });
+  expect(hook.result.current.cacheOnly).toBe(false);
+  act(() => { void hook.result.current.preview(() => current.promise, show, cancel, fail); });
+  await act(async () => old.resolve("stale"));
+  expect(hook.result.current.opening).toBe(true);
+  await act(async () => current.resolve("active"));
+  expect(show.mock.calls).toEqual([["active"]]);
+  expect(cancel).not.toHaveBeenCalled();
+  expect(fail).not.toHaveBeenCalled();
 });
 
 const noop = () => {};

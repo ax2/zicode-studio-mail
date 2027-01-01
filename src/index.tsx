@@ -608,7 +608,7 @@ export function Mail({invoke,transport,gmailTransport,preferencesTransport,navig
       <div className="ui-toolbar">
         <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           onClick={closeMailSettings}>{t("Back to mail")}</button>
-        {models && <button className="ui-button ui-button--secondary" type="button" onClick={()=>models.openSettings()}>{document.documentElement.lang.startsWith("zh")?"模型设置":"Model settings"}</button>}
+        {models && <button className="ui-button ui-button--secondary" type="button" onClick={()=>models.openSettings()}>{t("Model settings")}</button>}
         {!isolated && <button className="ui-button ui-button--secondary" type="button" disabled={settingsBlocked}
           aria-expanded={view === "accounts"} aria-controls={accountSettingsId}
           onClick={toggleAccountManagement}>{t("Manage mail accounts")}</button>}

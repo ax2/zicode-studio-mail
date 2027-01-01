@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useLayoutEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@zicode/studio-sdk";
 import type { Draft, Invoke } from "./index";
 import { matchesDraftAccount, readDrafts } from "./mail-draft-list";
@@ -56,10 +56,17 @@ export function useDraftSave(scope: Scope) {
   const status = pending?.result.kind === "found" && !sameDraftText(pending.attempted, edit)
     ? "edited" as const : check?.kind;
   const unsaved = hasDraftChanges(draftState);
+  // Keep recovery available across text edits to the same unsaved revision.
+  const { id, revision } = edit;
+  const lastScope = useRef({ invoke, account, id, revision, unsaved });
   useLayoutEffect(() => {
+    const previous = lastScope.current;
+    if (previous.invoke === invoke && previous.account === account && previous.id === id &&
+      previous.revision === revision && previous.unsaved === unsaved) return;
+    lastScope.current = { invoke, account, id, revision, unsaved };
     setPending(undefined);
     setAttemptedUpdate(undefined);
-  }, [account, edit.id, edit.revision, invoke, unsaved]);
+  }, [invoke, account, id, revision, unsaved]);
 
   async function review(current: () => boolean, previous?: Pending) {
     if (!current()) return true;

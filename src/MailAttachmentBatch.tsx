@@ -84,7 +84,10 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
   const heading = useId();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
 
+  const queueOwner = useRef(invoke);
   useLayoutEffect(() => {
+    if (queueOwner.current === invoke) return;
+    queueOwner.current = invoke;
     // Retire only the queue. Remounting its children would discard an open editor.
     setItems(previous => previous.length ? [] : previous);
     setReview(undefined);
@@ -92,7 +95,7 @@ export function MailAttachmentBatch({ invoke, children, workspaceActive = true }
   }, [invoke]);
 
   useEffect(() => {
-    if (!review || !dialog.current || dialog.current.open) return;
+    if (!workspaceActive || !review || !dialog.current || dialog.current.open) return;
     if (typeof dialog.current.showModal === "function") dialog.current.showModal();
     else dialog.current.setAttribute("open", "");
   }, [review, workspaceActive]);

@@ -144,7 +144,7 @@ export function GmailInbox({autoMarkRead = false, id,address,label,setLabel,invo
       ...current,
       items: current.items.map(item => item.id === body.id ? { ...item, hasAttachments: true } : item),
     });
-  }, [body]);
+  }, [body, setPage]);
   const [localBodyError, setLocalBodyError] = useState("");
   const [replyRefresh,setReplyRefresh]=useState(false);
   const [serverPage,setServerPage]=useState(false),[busy,setBusy]=useState("init"),[feedback,setNotice]=useState<InboxFeedback>("");
